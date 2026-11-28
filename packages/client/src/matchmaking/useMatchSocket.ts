@@ -28,12 +28,18 @@ export type CompetitionWaitingState = {
 
 export type MatchSocketMode =
   | { kind: 'queue'; stake?: number; currency?: 'COINS' }
+  | { kind: 'match'; matchId: string; initialTurnState?: TurnMatchStatePayload | null }
   | { kind: 'competition'; templateId: string; template?: CompetitionTemplate }
   | { kind: 'sendInvite'; friendUserId: string }
   | { kind: 'acceptInvite'; inviteId: string }
   | { kind: 'createGuest' }
   | { kind: 'joinGuest'; code: string }
   | { kind: 'resume' }
+
+export type QueueEndedNotice = {
+  type: 'queueExpired' | 'queueCancelled' | 'queueError'
+  message?: string
+}
 
 export type RematchState =
   | { kind: 'idle' }
@@ -46,6 +52,7 @@ export type UseMatchSocketResult = {
   match: MatchedPayload | null
   resolution: MatchResolvedPayload | null
   error: string | null
+  queueEnded: QueueEndedNotice | null
   waitingLabel: string | null
   guestLinkCode: string | null
   rematchState: RematchState
@@ -79,11 +86,14 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
   const [match, setMatch] = useState<MatchedPayload | null>(null)
   const [resolution, setResolution] = useState<MatchResolvedPayload | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [queueEnded, setQueueEnded] = useState<QueueEndedNotice | null>(null)
   const [waitingLabel, setWaitingLabel] = useState<string | null>(null)
   const [guestLinkCode, setGuestLinkCode] = useState<string | null>(null)
   const [rematchState, setRematchState] = useState<RematchState>({ kind: 'idle' })
   const [competitionWaiting, setCompetitionWaiting] = useState<CompetitionWaitingState | null>(null)
-  const [turnMatchState, setTurnMatchState] = useState<TurnMatchStatePayload | null>(null)
+  const [turnMatchState, setTurnMatchState] = useState<TurnMatchStatePayload | null>(() =>
+    mode.kind === 'match' ? (mode.initialTurnState ?? null) : null,
+  )
   const [turnMatchEnded, setTurnMatchEnded] = useState<TurnMatchEndedPayload | null>(null)
   const [turnMatchError, setTurnMatchError] = useState<TurnMatchErrorPayload | null>(null)
 
@@ -102,6 +112,9 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
       if (mode.kind === 'queue') {
         setWaitingLabel('Looking for an opponent…')
         socket.emit('joinQueue', { gameId, currency: mode.currency, stake: mode.stake })
+      } else if (mode.kind === 'match') {
+        setWaitingLabel('Joining match…')
+        socket.emit('match:join', { matchId: mode.matchId })
       } else if (mode.kind === 'competition') {
         setWaitingLabel('Registering competition entry…')
         socket.emit('competition:join', { templateId: mode.templateId })
@@ -294,7 +307,33 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
         setRematchState({ kind: 'unavailable', reason: payload.message })
         return
       }
+      if (!hasMatchRef.current && mode.kind === 'queue') {
+        intentionalDisconnectRef.current = true
+        setQueueEnded({ type: 'queueError', message: payload.message })
+        socket.disconnect()
+        return
+      }
       setError(payload.message)
+    })
+
+    socket.on('queueExpired', (payload) => {
+      if (hasMatchRef.current || resolutionMatchIdRef.current) return
+      intentionalDisconnectRef.current = true
+      setQueueEnded({ type: 'queueExpired', message: payload.message })
+      socket.disconnect()
+    })
+
+    socket.on('queueCancelled', () => {
+      if (hasMatchRef.current || resolutionMatchIdRef.current) return
+      intentionalDisconnectRef.current = true
+      setQueueEnded({ type: 'queueCancelled' })
+      socket.disconnect()
+    })
+
+    socket.on('match:error', (payload) => {
+      if (hasMatchRef.current || resolutionMatchIdRef.current) return
+      setError(payload.message || 'Match not found.')
+      setConnectionState('closed')
     })
 
     socket.on('connect_error', (err) => {
@@ -334,6 +373,9 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
     return () => {
       intentionalDisconnectRef.current = true
       teardownInviteListeners()
+      if (mode.kind === 'queue' && !hasMatchRef.current && !resolutionMatchIdRef.current) {
+        socket.emit('cancelQueue')
+      }
       if (mode.kind === 'createGuest' && !hasMatchRef.current) {
         socket.emit('cancelGuestLink')
       }
@@ -388,6 +430,9 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
     intentionalDisconnectRef.current = true
     const socket = socketRef.current
     if (!socket) return
+    if (mode.kind === 'queue' && !hasMatchRef.current && !resolutionMatchIdRef.current) {
+      socket.emit('cancelQueue')
+    }
     if (mode.kind === 'createGuest' && !hasMatchRef.current) {
       socket.emit('cancelGuestLink')
     }
@@ -406,6 +451,7 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
     match,
     resolution,
     error,
+    queueEnded,
     waitingLabel,
     guestLinkCode,
     rematchState,

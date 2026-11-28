@@ -1,0 +1,281 @@
+import { useCallback, useEffect, useState } from 'react'
+import { getGameTitle, type GameModuleFactory, type MatchLookupResponse } from '@fugluck/shared'
+import MatchLoader from '../game-loader/MatchLoader'
+import { getClientGamePlugin } from '../games/registry'
+import { API_URL } from '../lib/api'
+import { getCachedGuestProof } from '../lib/guestId'
+import { selectMatchPageState, type MatchPageViewState } from '../matchmaking/matchRouteState'
+
+type MatchPageProps = {
+  matchId: string
+  onNavigateHome: () => void
+  onActiveMatchLoaded: (info: { gameId: string; title: string; matchId: string }) => void
+  onClearActiveMatch: () => void
+  onFindNewOpponent: (gameId: string, title: string, stake?: number, currency?: 'COINS') => void
+  onPlayPractice: (gameId: string, title: string) => void
+}
+
+export default function MatchPage({
+  matchId,
+  onNavigateHome,
+  onActiveMatchLoaded,
+  onClearActiveMatch,
+  onFindNewOpponent,
+  onPlayPractice,
+}: MatchPageProps) {
+  const [viewState, setViewState] = useState<MatchPageViewState>({ kind: 'loading' })
+  const [factory, setFactory] = useState<GameModuleFactory | null>(null)
+  const [reloadNonce, setReloadNonce] = useState(0)
+
+  const loadMatch = useCallback(
+    async (signal: AbortSignal) => {
+      setViewState({ kind: 'loading' })
+      setFactory(null)
+
+      const url = `${API_URL}/api/matches/${encodeURIComponent(matchId)}`
+      try {
+        let res = await fetch(url, { credentials: 'include', signal })
+        if (res.status === 401) {
+          const guestTicket = getCachedGuestProof()
+          if (guestTicket) {
+            res = await fetch(url, {
+              credentials: 'include',
+              headers: { Authorization: `Guest ${guestTicket}` },
+              signal,
+            })
+          }
+        }
+        if (signal.aborted) return
+
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}))
+          const next = selectMatchPageState({
+            kind: 'http-error',
+            status: res.status,
+            message: typeof body?.error === 'string' ? body.error : undefined,
+          })
+          if (next.kind === 'not-found') {
+            onClearActiveMatch()
+          }
+          setViewState(next)
+          return
+        }
+
+        const data = (await res.json()) as { match?: MatchLookupResponse }
+        if (!data?.match) {
+          onClearActiveMatch()
+          setViewState(selectMatchPageState({ kind: 'http-error', status: 404 }))
+          return
+        }
+
+        const next = selectMatchPageState({ kind: 'loaded', match: data.match })
+        if (next.kind === 'finished') {
+          onClearActiveMatch()
+          setViewState(next)
+          return
+        }
+
+        if (next.kind === 'active') {
+          const plugin = getClientGamePlugin(next.match.gameId)
+          if (!plugin) {
+            onClearActiveMatch()
+            setViewState({
+              kind: 'not-found',
+              message: 'This match could not be found or is not available to your account.',
+            })
+            return
+          }
+          const mod = await plugin.loadModule()
+          if (signal.aborted) return
+          const title = getGameTitle(next.match.gameId)
+          onActiveMatchLoaded({ gameId: next.match.gameId, title, matchId: next.match.matchId })
+          setFactory(() => mod.default)
+          setViewState(next)
+          return
+        }
+
+        setViewState(next)
+      } catch (err) {
+        if (signal.aborted) return
+        setViewState(
+          selectMatchPageState({
+            kind: 'network-error',
+            message: err instanceof Error ? err.message : undefined,
+          }),
+        )
+      }
+    },
+    [matchId, onActiveMatchLoaded, onClearActiveMatch],
+  )
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadMatch(controller.signal)
+    return () => controller.abort()
+  }, [loadMatch, reloadNonce])
+
+  if (viewState.kind === 'active' && factory) {
+    const match = viewState.match
+    const title = getGameTitle(match.gameId)
+    return (
+      <MatchLoader
+        key={`direct-${match.matchId}`}
+        createModule={factory}
+        gameTitle={title}
+        gameId={match.gameId}
+        matchMode={{
+          kind: 'match',
+          matchId: match.matchId,
+          initialTurnState: match.turnMatchState,
+        }}
+        onMatchResolved={onClearActiveMatch}
+        onFindNewOpponent={() => {
+          onClearActiveMatch()
+          onFindNewOpponent(match.gameId, title, match.stake, match.currency)
+        }}
+        onPlayPractice={() => {
+          onClearActiveMatch()
+          onPlayPractice(match.gameId, title)
+        }}
+        onExit={() => {
+          onClearActiveMatch()
+          onNavigateHome()
+        }}
+      />
+    )
+  }
+
+  if (viewState.kind === 'loading') {
+    return (
+      <main className="ac-fullscreen-center" style={{ textAlign: 'center', padding: 'var(--space-6)' }}>
+        <div className="ac-panel" style={{ maxWidth: 420, width: '100%', padding: 'var(--space-6)' }}>
+          <h2 style={{ margin: '0 0 var(--space-2)' }}>Loading match…</h2>
+          <p className="ac-text-muted" style={{ margin: 0 }}>
+            Checking live match status with the server.
+          </p>
+        </div>
+      </main>
+    )
+  }
+
+  if (viewState.kind === 'not-found') {
+    return (
+      <main className="ac-fullscreen-center" style={{ textAlign: 'center', padding: 'var(--space-6)' }}>
+        <div className="ac-panel" style={{ maxWidth: 440, width: '100%', padding: 'var(--space-6)' }}>
+          <h2 style={{ margin: '0 0 var(--space-2)' }}>Match not found</h2>
+          <p className="ac-text-muted" style={{ margin: '0 0 var(--space-5)' }}>
+            {viewState.message}
+          </p>
+          <button type="button" className="ac-btn ac-btn--primary" onClick={onNavigateHome}>
+            Back to Lobby
+          </button>
+        </div>
+      </main>
+    )
+  }
+
+  if (viewState.kind === 'connection-error') {
+    return (
+      <main className="ac-fullscreen-center" style={{ textAlign: 'center', padding: 'var(--space-6)' }}>
+        <div className="ac-panel" style={{ maxWidth: 440, width: '100%', padding: 'var(--space-6)' }}>
+          <h2 style={{ margin: '0 0 var(--space-2)' }}>Could not load match</h2>
+          <p className="ac-text-muted" style={{ margin: '0 0 var(--space-5)' }}>
+            {viewState.message}
+          </p>
+          <div style={{ display: 'flex', gap: 'var(--space-3)', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="ac-btn ac-btn--primary"
+              onClick={() => setReloadNonce((n) => n + 1)}
+            >
+              Retry
+            </button>
+            <button type="button" className="ac-btn ac-btn--ghost" onClick={onNavigateHome}>
+              Back to Lobby
+            </button>
+          </div>
+        </div>
+      </main>
+    )
+  }
+
+  // Finished match — display stored result without starting the game.
+  if (viewState.kind !== 'finished') return null
+  const match = viewState.match
+  const title = getGameTitle(match.gameId)
+  const outcome = match.result?.outcome ?? 'void'
+  const headline =
+    outcome === 'win'
+      ? 'Victory!'
+      : outcome === 'loss'
+        ? 'Defeat'
+        : outcome === 'draw'
+          ? 'Draw'
+          : 'Match Ended'
+  const headlineColor =
+    outcome === 'win'
+      ? '#10b981'
+      : outcome === 'loss'
+        ? '#f87171'
+        : 'var(--color-text)'
+
+  return (
+    <main className="ac-fullscreen-center" style={{ textAlign: 'center', padding: 'var(--space-6)' }}>
+      <div className="ac-panel" style={{ maxWidth: 460, width: '100%', padding: 'var(--space-6)' }}>
+        <p className="ac-text-muted" style={{ margin: '0 0 var(--space-1)', fontSize: 'var(--font-size-xs)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+          {title} · {match.status}
+        </p>
+        <h1 style={{ margin: '0 0 var(--space-3)', color: headlineColor }}>{headline}</h1>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 'var(--space-3)',
+            margin: 'var(--space-4) 0',
+            padding: 'var(--space-4)',
+            background: 'var(--color-surface-raised, rgba(255,255,255,0.04))',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-sm)',
+          }}
+        >
+          <div>
+            <div className="ac-text-muted" style={{ fontSize: 'var(--font-size-xs)' }}>
+              {match.yourUsername} (You)
+            </div>
+            <div style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 'bold' }}>
+              {match.result?.yourScore ?? '—'}
+            </div>
+          </div>
+          <div>
+            <div className="ac-text-muted" style={{ fontSize: 'var(--font-size-xs)' }}>
+              {match.opponentUsername}
+            </div>
+            <div style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 'bold' }}>
+              {match.result?.opponentScore ?? '—'}
+            </div>
+          </div>
+        </div>
+
+        {match.stake > 0 && (
+          <p className="ac-text-muted" style={{ margin: '0 0 var(--space-4)', fontSize: 'var(--font-size-sm)' }}>
+            Stake: {match.stake} {match.currency}
+          </p>
+        )}
+
+        <div style={{ display: 'flex', gap: 'var(--space-3)', justifyContent: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="ac-btn ac-btn--primary"
+            onClick={() => onFindNewOpponent(match.gameId, title, match.stake, match.currency)}
+          >
+            Play Again
+          </button>
+          <button type="button" className="ac-btn ac-btn--ghost" onClick={onNavigateHome}>
+            Back to Lobby
+          </button>
+        </div>
+      </div>
+    </main>
+  )
+}

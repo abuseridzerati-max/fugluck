@@ -1,17 +1,27 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { getGameTitle, type CompetitionTemplate, type GameModuleFactory, type InviteReceivedPayload } from '@fugluck/shared'
+import { getGameTitle, type CompetitionTemplate, type GameModuleFactory, type InviteReceivedPayload, type MatchedPayload } from '@fugluck/shared'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import AuthModal from './components/AuthModal'
 import { getClientGamePlugin } from './games/registry'
 import { InviteProvider } from './invites/InviteProvider'
 import InviteLanding from './invites/InviteLanding'
-import type { MatchSocketMode } from './matchmaking/useMatchSocket'
+import type { MatchSocketMode, QueueEndedNotice } from './matchmaking/useMatchSocket'
+import {
+  buildGameMatchPath,
+  clearActiveMatchMarker,
+  parseGameMatchPath,
+  readActiveMatchMarker,
+  reduceQueueEvent,
+  writeActiveMatchMarker,
+  type StoredActiveMatch,
+} from './matchmaking/matchRouteState'
 import HomePage from './pages/HomePage'
 import { apiFetch, ApiError } from './lib/api'
 
 const GameLoader = lazy(() => import('./game-loader/GameLoader'))
 const MatchLoader = lazy(() => import('./game-loader/MatchLoader'))
+const MatchPage = lazy(() => import('./pages/MatchPage'))
 const AdminConsolePage = lazy(() => import('./admin/AdminConsolePage'))
 const CompetitionsPage = lazy(() => import('./pages/CompetitionsPage'))
 const HistoryPage = lazy(() => import('./pages/HistoryPage'))
@@ -65,6 +75,7 @@ type PolicySlug = (typeof POLICY_SLUGS)[number]
 
 type View =
   | 'home'
+  | `game:${string}`
   | `game-competitions:${string}`
   | 'history'
   | 'leaderboards'
@@ -82,39 +93,15 @@ type View =
   | `policy:${PolicySlug}`
   | 'not-found'
 
-const ACTIVE_MATCH_STORAGE_KEY = 'fugluck_active_match'
-const LEGACY_ACTIVE_MATCH_STORAGE_KEY = 'arcadeclash_active_match'
-
-type StoredActiveMatch = { id: string; title: string; competitionTemplateId?: string }
-
 function storeActiveMatch(match: StoredActiveMatch | null) {
-  try {
-    if (match) {
-      sessionStorage.setItem(ACTIVE_MATCH_STORAGE_KEY, JSON.stringify(match))
-    } else {
-      sessionStorage.removeItem(ACTIVE_MATCH_STORAGE_KEY)
-      sessionStorage.removeItem(LEGACY_ACTIVE_MATCH_STORAGE_KEY)
-    }
-  } catch {
-    // A disabled storage surface should not prevent ordinary matchmaking.
-  }
+  writeActiveMatchMarker(typeof sessionStorage !== 'undefined' ? sessionStorage : null, match)
 }
 
 function readStoredActiveMatch(): StoredActiveMatch | null {
-  try {
-    const raw = sessionStorage.getItem(ACTIVE_MATCH_STORAGE_KEY) || sessionStorage.getItem(LEGACY_ACTIVE_MATCH_STORAGE_KEY)
-    if (!raw) return null
-    const value = JSON.parse(raw) as Partial<StoredActiveMatch>
-    if (typeof value.id !== 'string' || typeof value.title !== 'string' || !getClientGamePlugin(value.id)) {
-      storeActiveMatch(null)
-      return null
-    }
-    return { id: value.id, title: value.title,
-      ...(typeof value.competitionTemplateId==='string'&&value.competitionTemplateId ? {competitionTemplateId:value.competitionTemplateId} : {}) }
-  } catch {
-    storeActiveMatch(null)
-    return null
-  }
+  return readActiveMatchMarker(
+    typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+    (id) => Boolean(getClientGamePlugin(id)),
+  )
 }
 
 function parseInviteCode(pathname: string): string | null {
@@ -133,6 +120,9 @@ function isLegacyGlobalCompetitionsPath(pathname: string): boolean {
 }
 
 function getViewFromPath(pathname: string, search = ''): View {
+  const directMatchId = parseGameMatchPath(pathname)
+  if (directMatchId) return `game:${directMatchId}`
+
   const cleanPath = pathname.replace(/\/+$/, '') || '/'
   if (cleanPath === '/' || cleanPath === '/home') return 'home'
 
@@ -182,6 +172,9 @@ function getViewFromPath(pathname: string, search = ''): View {
 }
 
 function getPathForView(view: View): string {
+  if (view.startsWith('game:')) {
+    return buildGameMatchPath(view.slice('game:'.length))
+  }
   if (view.startsWith('game-competitions:')) {
     const gameId = view.slice('game-competitions:'.length)
     return `/games/${encodeURIComponent(gameId)}/competitions`
@@ -246,7 +239,12 @@ function AppShell() {
   const [view, setViewState] = useState<View>(() => getViewFromPath(window.location.pathname, window.location.search))
   const [activeGame, setActiveGame] = useState<ActiveGame | null>(null)
   const [loadingGameId, setLoadingGameId] = useState<string | null>(null)
-  const [restoringActiveMatch, setRestoringActiveMatch] = useState(() => readStoredActiveMatch() !== null)
+  const [queueNotice, setQueueNotice] = useState<string | null>(null)
+  const [restoringActiveMatch, setRestoringActiveMatch] = useState(() => {
+    const initialView = getViewFromPath(window.location.pathname, window.location.search)
+    if (initialView.startsWith('game:')) return false
+    return readStoredActiveMatch() !== null
+  })
   const [pendingRedirectView, setPendingRedirectView] = useState<View | null>(null)
   const [authModalMode, setAuthModalMode] = useState<'login' | 'signup' | null>(null)
   const [inviteJoin, setInviteJoin] = useState<{
@@ -259,14 +257,28 @@ function AppShell() {
   const inviteJoinAttemptRef = useRef<string | null>(null)
 
   useEffect(() => {
+    if (view.startsWith('game:')) {
+      setRestoringActiveMatch(false)
+      return
+    }
     const stored = readStoredActiveMatch()
-    if (stored) {
-      const mode:MatchSocketMode=stored.competitionTemplateId
-        ? {kind:'competition',templateId:stored.competitionTemplateId} : {kind:'resume'}
-      void loadGame(stored.id, stored.title, 'match', mode).finally(() => setRestoringActiveMatch(false))
+    if (stored?.competitionTemplateId) {
+      void loadGame(stored.id, stored.title, 'match', {
+        kind: 'competition',
+        templateId: stored.competitionTemplateId,
+      }).finally(() => setRestoringActiveMatch(false))
+    } else if (stored?.matchId) {
+      const targetPath = buildGameMatchPath(stored.matchId)
+      if (window.location.pathname !== targetPath) {
+        window.history.replaceState(null, '', targetPath)
+      }
+      setViewState(`game:${stored.matchId}`)
+      setRestoringActiveMatch(false)
     } else {
       setRestoringActiveMatch(false)
     }
+    // Mount-only restore check
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // If unauthenticated and navigating to protected player views, show login modal and remember destination.
@@ -286,6 +298,9 @@ function AppShell() {
   }, [user, view])
 
   function getTitleForView(targetView: View): string {
+    if (targetView.startsWith('game:')) {
+      return 'Fugluck — Match'
+    }
     if (targetView.startsWith('game-competitions:')) {
       const gameId = targetView.slice('game-competitions:'.length)
       return `${getGameTitle(gameId)} — ${t('competition.title')} | Fugluck`
@@ -346,6 +361,11 @@ function AppShell() {
     const handlePopState = () => {
       const newView = getViewFromPath(window.location.pathname, window.location.search)
       setViewState(newView)
+      if (!newView.startsWith('game:')) {
+        setActiveGame((prev) =>
+          prev && prev.mode === 'match' && prev.matchMode?.kind !== 'competition' ? null : prev,
+        )
+      }
       const title = getTitleForView(newView)
       const path = getPathForView(newView)
       document.title = title
@@ -423,9 +443,8 @@ function AppShell() {
       }
       const title = getGameTitle(res.gameId)
       setInviteJoin({ status: 'joining', code, hostUsername: res.hostUsername, gameTitle: title })
-      storeActiveMatch({ id: res.gameId, title })
-      // Normalize URL off /invite/:code so a mid-game reload restores the active
-      // match from sessionStorage instead of re-querying a consumed invite link.
+      // Normalize URL off /invite/:code; the active-match marker and /game/<id> URL
+      // are persisted once the server confirms `matched`.
       window.history.replaceState(null, '', '/')
       await loadGame(res.gameId, title, 'match', { kind: 'joinGuest', code })
     } catch (err) {
@@ -436,25 +455,28 @@ function AppShell() {
   }
 
   function handlePlayGame(id: string, title: string) {
+    setQueueNotice(null)
     return loadGame(id, title, 'practice')
   }
 
   function handleFindOpponent(id: string, title: string, stake?: number, currency?: 'COINS') {
-    storeActiveMatch({ id, title })
+    setQueueNotice(null)
+    // Do NOT write fugluck_active_match while queued; persisted only on `matched`.
     return loadGame(id, title, 'match', { kind: 'queue', stake, currency })
   }
 
   function handleLaunchGuestInvite(id: string, title: string) {
-    storeActiveMatch({ id, title })
+    setQueueNotice(null)
     return loadGame(id, title, 'match', { kind: 'createGuest' })
   }
 
   function handleInviteFriend(friendUserId: string, gameId: string, gameTitle: string) {
-    storeActiveMatch({ id: gameId, title: gameTitle })
+    setQueueNotice(null)
     return loadGame(gameId, gameTitle, 'match', { kind: 'sendInvite', friendUserId })
   }
 
   function handleLaunchCompetition(gameId: string, template: CompetitionTemplate) {
+    setQueueNotice(null)
     const title = getGameTitle(gameId)
     storeActiveMatch({ id: gameId, title: `${template.title} — ${title}`, competitionTemplateId:template.id })
     return loadGame(gameId, `${template.title} — ${title}`, 'match', {
@@ -465,13 +487,42 @@ function AppShell() {
   }
 
   function handleAcceptInvite(invite: InviteReceivedPayload) {
+    setQueueNotice(null)
     const title = getGameTitle(invite.gameId)
-    storeActiveMatch({ id: invite.gameId, title })
     void loadGame(invite.gameId, title, 'match', { kind: 'acceptInvite', inviteId: invite.inviteId })
   }
 
   const clearActiveMatch = useCallback(() => {
-    storeActiveMatch(null)
+    clearActiveMatchMarker(typeof sessionStorage !== 'undefined' ? sessionStorage : null)
+  }, [])
+
+  const handleMatchStarted = useCallback((matched: MatchedPayload) => {
+    const title = getGameTitle(matched.gameId)
+    storeActiveMatch({ id: matched.gameId, title, matchId: matched.matchId })
+    const targetPath = buildGameMatchPath(matched.matchId)
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath)
+    }
+    setViewState(`game:${matched.matchId}`)
+  }, [])
+
+  const handleDirectMatchLoaded = useCallback((info: { gameId: string; title: string; matchId: string }) => {
+    storeActiveMatch({ id: info.gameId, title: info.title, matchId: info.matchId })
+  }, [])
+
+  const handleQueueEnded = useCallback((event: QueueEndedNotice) => {
+    const resolution = reduceQueueEvent(event, typeof sessionStorage !== 'undefined' ? sessionStorage : null)
+    setActiveGame(null)
+    setQueueNotice(resolution.message)
+    setViewState((prev) => {
+      if (prev.startsWith('game:') || prev === 'invite') {
+        if (window.location.pathname !== '/') {
+          window.history.replaceState(null, '', '/')
+        }
+        return 'home'
+      }
+      return prev
+    })
   }, [])
 
   return (
@@ -480,6 +531,37 @@ function AppShell() {
       enabled={!restoringActiveMatch && (!activeGame || activeGame.mode === 'practice')}
     >
       <Suspense fallback={<div className="ac-fullscreen-center" style={{ color: 'var(--color-text-muted)' }}>Loading…</div>}>
+      {queueNotice && !activeGame && (
+        <div
+          role="status"
+          style={{
+            position: 'fixed',
+            top: 'var(--space-4)',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 90,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-3)',
+            padding: 'var(--space-3) var(--space-4)',
+            borderRadius: 'var(--radius-md)',
+            background: 'var(--color-surface-raised, #1e293b)',
+            border: '1px solid var(--color-border)',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+            maxWidth: 'min(92vw, 480px)',
+          }}
+        >
+          <span style={{ fontSize: 'var(--font-size-sm)' }}>{queueNotice}</span>
+          <button
+            type="button"
+            className="ac-btn ac-btn--ghost"
+            style={{ padding: '2px 8px', fontSize: 'var(--font-size-xs)' }}
+            onClick={() => setQueueNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {activeGame?.mode === 'practice' ? (
         <GameLoader
           key={activeGame.id}
@@ -496,6 +578,8 @@ function AppShell() {
           gameTitle={activeGame.title}
           gameId={activeGame.id}
           matchMode={activeGame.matchMode}
+          onMatched={activeGame.matchMode?.kind === 'competition' ? undefined : handleMatchStarted}
+          onQueueEnded={activeGame.matchMode?.kind === 'queue' ? handleQueueEnded : undefined}
           onMatchResolved={clearActiveMatch}
           onFindNewOpponent={() => {
             if (activeGame.matchMode?.kind === 'competition') {
@@ -513,6 +597,7 @@ function AppShell() {
             const currency = activeGame.matchMode && 'currency' in activeGame.matchMode ? activeGame.matchMode.currency : undefined
             clearActiveMatch()
             setActiveGame(null)
+            if (view.startsWith('game:')) navigateTo('home')
             setTimeout(() => {
               void handleFindOpponent(activeGame.id, activeGame.title, stake, currency)
             }, 50)
@@ -520,6 +605,7 @@ function AppShell() {
           onPlayPractice={() => {
             clearActiveMatch()
             setActiveGame(null)
+            if (view.startsWith('game:')) navigateTo('home')
             setTimeout(() => {
               void handlePlayGame(activeGame.id, activeGame.title)
             }, 50)
@@ -527,7 +613,22 @@ function AppShell() {
           onExit={() => {
             clearActiveMatch()
             setActiveGame(null)
-            if (view === 'invite') navigateTo('home')
+            if (view === 'invite' || view.startsWith('game:')) navigateTo('home')
+          }}
+        />
+      ) : view.startsWith('game:') ? (
+        <MatchPage
+          matchId={view.slice('game:'.length)}
+          onNavigateHome={() => navigateTo('home')}
+          onActiveMatchLoaded={handleDirectMatchLoaded}
+          onClearActiveMatch={clearActiveMatch}
+          onFindNewOpponent={(gameId, title, stake, currency) => {
+            navigateTo('home')
+            void handleFindOpponent(gameId, title, stake, currency)
+          }}
+          onPlayPractice={(gameId, title) => {
+            navigateTo('home')
+            void handlePlayGame(gameId, title)
           }}
         />
       ) : view.startsWith('game-competitions:') ? (

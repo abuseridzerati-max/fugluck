@@ -11,7 +11,7 @@ import {
 } from '@fugluck/shared'
 import { useAuth } from '../auth/AuthContext'
 import { canNativeShare, copyTextToClipboard } from '../lib/clipboard'
-import { useMatchSocket, type MatchSocketMode, type RematchState } from '../matchmaking/useMatchSocket'
+import { useMatchSocket, type MatchSocketMode, type QueueEndedNotice, type RematchState } from '../matchmaking/useMatchSocket'
 import { apiFetch } from '../lib/api'
 import { AuthorityCompetition } from './AuthorityCompetition'
 import { TurnBasedPvpMatch } from './TurnBasedPvpMatch'
@@ -24,6 +24,8 @@ type MatchLoaderProps = {
   gameId: string
   onExit: () => void
   matchMode?: MatchSocketMode
+  onMatched?: (match: MatchedPayload) => void
+  onQueueEnded?: (event: QueueEndedNotice) => void
   onMatchResolved?: () => void
   onFindNewOpponent?: () => void
   onPlayPractice?: () => void
@@ -77,6 +79,8 @@ function LegacyMatchLoader({
   gameId,
   onExit,
   matchMode = { kind: 'queue' },
+  onMatched,
+  onQueueEnded,
   onMatchResolved,
   onFindNewOpponent,
   onPlayPractice,
@@ -86,6 +90,7 @@ function LegacyMatchLoader({
     match,
     resolution,
     error,
+    queueEnded,
     waitingLabel,
     guestLinkCode,
     rematchState,
@@ -139,14 +144,24 @@ function LegacyMatchLoader({
 
   // queued -> countdown, once the server pairs us with an opponent.
   // Also resolved -> countdown when both players accept a rematch.
+  const lastNotifiedMatchIdRef = useRef<string | null>(null)
   useEffect(() => {
     if (!match) return
+    if (lastNotifiedMatchIdRef.current !== match.matchId) {
+      lastNotifiedMatchIdRef.current = match.matchId
+      onMatched?.(match)
+    }
     setPhase((prev) =>
       prev.kind === 'queued' || prev.kind === 'resolved'
         ? { kind: 'countdown', match, count: COUNTDOWN_START }
         : prev,
     )
-  }, [match])
+  }, [match, onMatched])
+
+  useEffect(() => {
+    if (!queueEnded || !onQueueEnded) return
+    onQueueEnded(queueEnded)
+  }, [queueEnded, onQueueEnded])
 
   // countdown -> playing. Mounts the GameModule with the server-issued seed
   // once the count reaches zero — server generates, server sends, client
@@ -238,6 +253,8 @@ function LegacyMatchLoader({
   const modeLabel =
     matchMode.kind === 'queue'
       ? 'Find Opponent'
+      : matchMode.kind === 'match'
+      ? 'Live Match'
       : matchMode.kind === 'resume'
       ? 'Reconnect'
       : matchMode.kind === 'createGuest'

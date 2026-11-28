@@ -1,0 +1,255 @@
+// DB-free verification for Stage 3 client match-route & queue-state logic:
+// T9  (refresh with stored marker that has matchId + lookup ACTIVE -> active-game state),
+// T14 (refresh with stored marker that has NO matchId / queued state -> cleared, lobby, no "Restoring"),
+// T19 (/game/<id> parses; /game/ and /game/<id>/extra do not),
+// T20 (queueExpired, queueCancelled, queueError each clear marker and return to pre-launch with message),
+// T21 (lookup 404 -> generic not-found state, no match data used),
+// T22 (lookup returns finished match -> result screen state, game NOT started).
+import type { MatchLookupResponse } from "@fugluck/shared";
+
+let passed = 0;
+let failed = 0;
+
+function check(label: string, ok: boolean, detail?: string): void {
+  if (ok) {
+    passed++;
+    console.log(`  PASS  ${label}`);
+  } else {
+    failed++;
+    console.log(`  FAIL  ${label}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+type StorageLike = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
+
+function createMemoryStorage(initial: Record<string, string> = {}): StorageLike & { dump: () => Record<string, string> } {
+  const store = new Map<string, string>(Object.entries(initial));
+  return {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => {
+      store.set(key, value);
+    },
+    removeItem: (key) => {
+      store.delete(key);
+    },
+    dump: () => Object.fromEntries(store.entries()),
+  };
+}
+
+const VALID_GAMES = new Set(["space-blaster", "blitz-chess", "cyber-hopper", "connect-4", "checkers"]);
+const isValidGame = (id: string) => VALID_GAMES.has(id);
+
+async function main() {
+  let mod: any = null;
+  try {
+    mod = await import("../packages/client/src/matchmaking/matchRouteState.ts");
+  } catch {
+    mod = null;
+  }
+
+  check(
+    "Setup: client matchRouteState module exists",
+    Boolean(
+      mod &&
+        typeof mod.parseGameMatchPath === "function" &&
+        typeof mod.readActiveMatchMarker === "function" &&
+        typeof mod.writeActiveMatchMarker === "function" &&
+        typeof mod.selectMatchPageState === "function" &&
+        typeof mod.reduceQueueEvent === "function",
+    ),
+    mod ? "missing expected exports" : "module does not exist yet",
+  );
+
+  // -------------------------------------------------------------------------
+  // T19: Route parsing for /game/:id
+  // -------------------------------------------------------------------------
+  console.log("\nT19: Route parsing for /game/:id");
+  {
+    const parse = mod?.parseGameMatchPath as ((p: string) => string | null) | undefined;
+    const validUuid = "550e8400-e29b-41d4-a716-446655440000";
+    check(
+      "T19a: /game/<id> parses matchId cleanly",
+      typeof parse === "function" && parse(`/game/${validUuid}`) === validUuid && parse("/game/match_abc123") === "match_abc123",
+      `got=${typeof parse === "function" ? String(parse(`/game/${validUuid}`)) : "missing"}`,
+    );
+    check(
+      "T19b: /game/ and /game do NOT parse",
+      typeof parse === "function" && parse("/game/") === null && parse("/game") === null,
+      `slash=${typeof parse === "function" ? String(parse("/game/")) : "missing"}`,
+    );
+    check(
+      "T19c: /game/<id>/extra does NOT parse",
+      typeof parse === "function" && parse(`/game/${validUuid}/extra`) === null,
+      `extra=${typeof parse === "function" ? String(parse(`/game/${validUuid}/extra`)) : "missing"}`,
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // T9: Refresh with stored marker that has matchId + lookup ACTIVE -> active state
+  // -------------------------------------------------------------------------
+  console.log("\nT9: Refresh with active matchId marker + ACTIVE lookup");
+  {
+    const storage = createMemoryStorage();
+    const write = mod?.writeActiveMatchMarker as ((s: StorageLike, m: any) => void) | undefined;
+    const read = mod?.readActiveMatchMarker as ((s: StorageLike, ok: (id: string) => boolean) => any) | undefined;
+    const select = mod?.selectMatchPageState as ((input: any) => any) | undefined;
+
+    if (write) {
+      write(storage, { id: "blitz-chess", title: "Blitz Chess", matchId: "match-t9-live" });
+    }
+    const restored = read ? read(storage, isValidGame) : null;
+    const activeMatch: MatchLookupResponse = {
+      matchId: "match-t9-live",
+      gameId: "blitz-chess",
+      seed: 123456,
+      currency: "COINS",
+      stake: 10,
+      status: "ACTIVE",
+      yourUsername: "Alice",
+      opponentUsername: "Bob",
+      startedAt: "2026-11-29T00:00:00.000Z",
+      endedAt: null,
+      result: null,
+      turnMatchState: {
+        matchId: "match-t9-live",
+        gameId: "blitz-chess",
+        yourSeat: "p1",
+        activeTurn: "p1",
+        turnNumber: 4,
+        p1Username: "Alice",
+        p2Username: "Bob",
+        p1ClockMs: 170_000,
+        p2ClockMs: 165_000,
+        serverTimeMs: 1_700_000_000_000,
+        boardState: { fen: "start" },
+        lastMove: null,
+      },
+    };
+    const state = select ? select({ kind: "loaded", match: activeMatch }) : null;
+    check(
+      "T9a: stored marker with matchId is preserved on refresh",
+      Boolean(restored && restored.matchId === "match-t9-live" && restored.id === "blitz-chess"),
+      `restored=${JSON.stringify(restored)}`,
+    );
+    check(
+      "T9b: lookup returning ACTIVE selects active-game state with match payload",
+      Boolean(state && state.kind === "active" && state.match?.matchId === "match-t9-live" && state.match?.turnMatchState?.yourSeat === "p1"),
+      `state=${JSON.stringify(state)}`,
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // T14: Refresh with marker that has NO matchId (queued state) -> cleared, lobby
+  // -------------------------------------------------------------------------
+  console.log("\nT14: Stale queued marker without matchId is cleared on refresh");
+  {
+    const storage = createMemoryStorage({
+      fugluck_active_match: JSON.stringify({ id: "space-blaster", title: "Space Blaster" }),
+    });
+    const read = mod?.readActiveMatchMarker as ((s: StorageLike, ok: (id: string) => boolean) => any) | undefined;
+    const restored = read ? read(storage, isValidGame) : "NOT_IMPLEMENTED";
+    const remaining = storage.getItem("fugluck_active_match");
+    check(
+      "T14: marker without matchId is cleared from storage and returns null (no Restoring hang)",
+      typeof read === "function" && restored === null && remaining === null,
+      `restored=${JSON.stringify(restored)} remaining=${String(remaining)}`,
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // T20: queueExpired, queueCancelled, queueError clear marker & return to pre-launch
+  // -------------------------------------------------------------------------
+  console.log("\nT20: Queue end events clear marker and return to pre-launch with message");
+  {
+    const reduce = mod?.reduceQueueEvent as ((e: any, s: StorageLike) => any) | undefined;
+    for (const evType of ["queueExpired", "queueCancelled", "queueError"] as const) {
+      const storage = createMemoryStorage({
+        fugluck_active_match: JSON.stringify({ id: "space-blaster", title: "Space Blaster", matchId: "old-id" }),
+      });
+      const out = reduce ? reduce({ type: evType, message: evType === "queueError" ? "Insufficient Coins." : undefined }, storage) : null;
+      check(
+        `T20 (${evType}): clears marker and returns to pre-launch with clear message`,
+        Boolean(
+          out &&
+            out.returnToPreLaunch === true &&
+            typeof out.message === "string" &&
+            out.message.trim().length > 0 &&
+            storage.getItem("fugluck_active_match") === null,
+        ),
+        `out=${JSON.stringify(out)} remaining=${String(storage.getItem("fugluck_active_match"))}`,
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // T21: Lookup 404 -> generic not-found state with no match data
+  // -------------------------------------------------------------------------
+  console.log("\nT21: Lookup 404 selects generic not-found state");
+  {
+    const select = mod?.selectMatchPageState as ((input: any) => any) | undefined;
+    const state = select ? select({ kind: "http-error", status: 404, message: "Match not found." }) : null;
+    check(
+      "T21: HTTP 404 selects generic not-found state without any match data",
+      Boolean(
+        state &&
+          state.kind === "not-found" &&
+          typeof state.message === "string" &&
+          state.message.length > 0 &&
+          !("match" in state),
+      ),
+      `state=${JSON.stringify(state)}`,
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // T22: Lookup finished match -> result screen state, game NOT started
+  // -------------------------------------------------------------------------
+  console.log("\nT22: Lookup finished match selects result screen (does not start game)");
+  {
+    const select = mod?.selectMatchPageState as ((input: any) => any) | undefined;
+    const finishedMatch: MatchLookupResponse = {
+      matchId: "match-t22-done",
+      gameId: "space-blaster",
+      seed: 987654,
+      currency: "COINS",
+      stake: 25,
+      status: "COMPLETED",
+      yourUsername: "Alice",
+      opponentUsername: "Bob",
+      startedAt: "2026-11-29T00:00:00.000Z",
+      endedAt: "2026-11-29T00:02:00.000Z",
+      result: {
+        outcome: "win",
+        yourScore: 777,
+        opponentScore: 333,
+        winnerId: "u1",
+        statusReason: "Winner: u1",
+      },
+      turnMatchState: null,
+    };
+    const state = select ? select({ kind: "loaded", match: finishedMatch }) : null;
+    check(
+      "T22: finished match selects finished result-screen state (kind !== 'active')",
+      Boolean(
+        state &&
+          state.kind === "finished" &&
+          state.match?.matchId === "match-t22-done" &&
+          state.match?.result?.outcome === "win" &&
+          state.match?.result?.yourScore === 777,
+      ),
+      `state=${JSON.stringify(state)}`,
+    );
+  }
+
+  console.log(`\nStage 3 Client Flow: ${passed} passed, ${failed} failed`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
