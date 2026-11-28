@@ -236,6 +236,14 @@ export function isCertifiedGame(gameId: string, rulesVersion?: string): boolean 
   return rulesVersion === undefined || manifest.authorityVersion === rulesVersion;
 }
 
+export const TURN_BASED_PVP_GAME_IDS: readonly string[] = GAME_MANIFESTS
+  .filter((manifest) => manifest.genre === "turn-based-board")
+  .map((manifest) => manifest.id);
+
+export function isTurnBasedPvpGame(gameId: string): boolean {
+  return GAME_MANIFEST_MAP[gameId]?.genre === "turn-based-board";
+}
+
 const GENRE_DISPLAY_ORDER: readonly GameGenre[] = [
   "runner",
   "arena-shooter",

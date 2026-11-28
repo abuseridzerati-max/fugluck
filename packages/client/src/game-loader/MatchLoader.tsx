@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   isCertifiedGame,
+  TURN_BASED_PVP_GAME_IDS,
   type GameModule,
   type GameModuleFactory,
   type GameOverPayload,
@@ -15,7 +16,7 @@ import { apiFetch } from '../lib/api'
 import { AuthorityCompetition } from './AuthorityCompetition'
 import { TurnBasedPvpMatch } from './TurnBasedPvpMatch'
 
-const TURN_BASED_PVP_GAMES = new Set(['blitz-chess', 'connect-4', 'checkers'])
+const TURN_BASED_PVP_GAMES = new Set<string>(TURN_BASED_PVP_GAME_IDS)
 
 type MatchLoaderProps = {
   createModule: GameModuleFactory

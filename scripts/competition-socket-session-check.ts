@@ -293,6 +293,234 @@ async function main(){
       handoffClients.forEach((c) => c.disconnect())
       await new Promise<void>((resolve) => handoffIo.close(() => resolve()))
     }
+
+    // -------------------------------------------------------------------------
+    // End-to-End Turn-Based Board Game Tournament -> Live 1v1 Human PvP Check
+    // -------------------------------------------------------------------------
+    const { isTurnBasedPvpGame, TURN_BASED_PVP_GAME_IDS } = await import('@fugluck/shared')
+    const { turnBasedPvpRuntime } = await import('../packages/server/src/matchmaking/turnBasedPvp')
+
+    check(
+      'TURN_BASED_PVP_GAME_IDS identifies exactly blitz-chess, connect-4, and checkers (excluding arcade games)',
+      TURN_BASED_PVP_GAME_IDS.length === 3 &&
+        isTurnBasedPvpGame('blitz-chess') &&
+        isTurnBasedPvpGame('connect-4') &&
+        isTurnBasedPvpGame('checkers') &&
+        !isTurnBasedPvpGame('space-blaster') &&
+        !isTurnBasedPvpGame('cyber-hopper'),
+    )
+
+    const c4InstanceId = 'inst_c4_pvp_tourney_1'
+    const c4BracketId = 'bracket_c4_pvp_tourney_1'
+    let c4BracketState: 'READY' | 'ACTIVE' = 'READY'
+    const c4Results = new Map<string, { userId: string; score: number; reason: string }>()
+    let c4SettledWinner: string | null = null
+    let c4ActivatedDirectly = false
+
+    pool.query = (async (sqlText: unknown) => {
+      const q = String(sqlText)
+      if (q.includes("FROM competition_tournaments WHERE state='PLAYING'")) {
+        return { rows: [{ instance_id: c4InstanceId }], rowCount: 1 }
+      }
+      if (q.includes('FROM competition_bracket_matches') && c4BracketState === 'READY') {
+        return { rows: [{ id: c4BracketId, instance_id: c4InstanceId }], rowCount: 1 }
+      }
+      return { rows: [], rowCount: 0 }
+    }) as typeof originalQuery
+
+    const c4Store = {
+      accounting: undefined,
+      async create(instId: string, _capTicks: number, seed = 42, bMatchId?: string) {
+        c4BracketState = 'ACTIVE'
+        const plugin = getServerGamePlugin('connect-4')!
+        return {
+          id: `run_${instId}`,
+          instanceId: instId,
+          matchId: `match_${instId}`,
+          gameId: 'connect-4',
+          version: plugin.authorityVersion,
+          seed,
+          bracketMatchId: bMatchId,
+          readyMs: 30_000,
+          sessions: [
+            { sessionId: `sess_p1_${instId}`, userId: 'c4_p1' },
+            { sessionId: `sess_p2_${instId}`, userId: 'c4_p2' },
+          ],
+        }
+      },
+      async activateDirectRun() {
+        c4ActivatedDirectly = true
+        const startAt = Date.now()
+        return { startAt, deadline: startAt + 180_000 }
+      },
+      async bind() { return 1 },
+      async renew(ids: string[]) { return new Set(ids) },
+      async ready() {},
+      async start() {
+        const startAt = Date.now()
+        return { startAt, deadline: startAt + 180_000 }
+      },
+      async result(_runId: string, sessionId: string, score: number, _ticks: number, reason: string) {
+        const userId = sessionId.includes('_p1_') ? 'c4_p1' : 'c4_p2'
+        c4Results.set(userId, { userId, score, reason })
+      },
+      async decide(runId: string, reason: string) {
+        const r1 = c4Results.get('c4_p1')
+        const r2 = c4Results.get('c4_p2')
+        const winner = r1 && r2 && r1.score !== r2.score ? (r1.score > r2.score ? 'c4_p1' : 'c4_p2') : null
+        c4SettledWinner = winner
+        return { instanceId: runId.replace(/^run_/, ''), status: 'SETTLED', reason, winnerUserId: winner }
+      },
+      async recover() {},
+      async resumeOutcome() { return null },
+      async close() {},
+    }
+
+    const c4Runtime = new AuthorityRuntime(c4Store as any, { reconnectMs: 15_000 })
+    const c4Http = createServer()
+    const c4Io = new Server(c4Http)
+    const c4Clients: ReturnType<typeof connect>[] = []
+
+    c4Io.on('connection', (socket) => {
+      const userId = String(socket.handshake.auth.userId)
+      const username = String(socket.handshake.auth.username ?? userId)
+      const kind = String(socket.handshake.auth.kind ?? 'competition')
+      socket.data.userId = userId
+      socket.data.username = username
+      socket.data.isGuest = false
+      registerPresence(socket as any)
+      c4Runtime.register(socket as any)
+      if (kind === 'competition') {
+        c4Runtime.registerCompetitionSocket(userId, c4InstanceId, socket as any)
+      }
+      socket.on('turn_match:move', (payload) => turnBasedPvpRuntime.handleMove(socket as any, payload))
+      socket.on('turn_match:resign', (payload) => turnBasedPvpRuntime.handleResign(socket as any, payload))
+      socket.on('turn_match:sync', (payload) => turnBasedPvpRuntime.handleSync(socket as any, payload))
+      socket.on('disconnect', () => unregisterPresence(socket as any))
+    })
+
+    await new Promise<void>((resolve) => c4Http.listen(0, '127.0.0.1', resolve))
+    const c4Port = (c4Http.address() as { port: number }).port
+    const c4Url = `http://127.0.0.1:${c4Port}`
+
+    try {
+      const openC4 = (userId: string, username: string, kind: 'competition' | 'invite') => {
+        const client = connect(c4Url, {
+          transports: ['websocket'],
+          auth: { userId, username, kind },
+          reconnection: false,
+        })
+        c4Clients.push(client)
+        return new Promise<ReturnType<typeof connect>>((resolve, reject) => {
+          const t = setTimeout(() => reject(new Error(`Timeout connecting ${userId}/${kind}`)), 4000)
+          client.once('connect', () => { clearTimeout(t); resolve(client) })
+          client.once('connect_error', (err) => { clearTimeout(t); reject(err) })
+        })
+      }
+
+      const aliceSock = await openC4('c4_p1', 'Alice', 'competition')
+      const aliceInviteSock = await openC4('c4_p1', 'Alice', 'invite')
+      const bobSock = await openC4('c4_p2', 'Bob', 'competition')
+
+      let leakedInviteMatches = 0
+      let soloAuthorityEvents = 0
+      aliceInviteSock.on('competition:matched', () => { leakedInviteMatches++ })
+      for (const sock of [aliceSock, bobSock]) {
+        sock.on('authority:session', () => { soloAuthorityEvents++ })
+        sock.on('authority:snapshot', () => { soloAuthorityEvents++ })
+      }
+
+      let aliceMatched: any = null
+      let bobMatched: any = null
+      let aliceState: any = null
+      let bobState: any = null
+      let aliceEnded: any = null
+      let bobEnded: any = null
+      let aliceOutcome: any = null
+      let bobOutcome: any = null
+
+      aliceSock.on('competition:matched', (p) => { aliceMatched = p })
+      bobSock.on('competition:matched', (p) => { bobMatched = p })
+      aliceSock.on('turn_match:state', (p) => { aliceState = p })
+      bobSock.on('turn_match:state', (p) => { bobState = p })
+      aliceSock.on('turn_match:ended', (p) => { aliceEnded = p })
+      bobSock.on('turn_match:ended', (p) => { bobEnded = p })
+      aliceSock.on('authority:outcome', (p) => { aliceOutcome = p })
+      bobSock.on('authority:outcome', (p) => { bobOutcome = p })
+
+      await c4Runtime.startReadyBracketMatches(c4InstanceId)
+
+      const waitUntil = async (fn: () => boolean, timeoutMs = 5_000) => {
+        const deadline = Date.now() + timeoutMs
+        while (!fn()) {
+          if (Date.now() > deadline) return false
+          await new Promise((r) => setTimeout(r, 20))
+        }
+        return true
+      }
+
+      const started = await waitUntil(() => Boolean(aliceMatched && bobMatched && aliceState && bobState))
+      check(
+        'Connect 4 tournament pairs both humans in one shared live 1v1 PvP match with zero solo AI authority sessions',
+        started &&
+          c4ActivatedDirectly &&
+          soloAuthorityEvents === 0 &&
+          leakedInviteMatches === 0 &&
+          aliceMatched?.matchId === bobMatched?.matchId &&
+          aliceMatched?.opponentUsername === 'Bob' &&
+          bobMatched?.opponentUsername === 'Alice' &&
+          aliceState?.p1Username === 'Alice' &&
+          aliceState?.p2Username === 'Bob' &&
+          aliceState?.yourSeat === 'p1' &&
+          bobState?.yourSeat === 'p2',
+      )
+
+      const matchId = aliceMatched.matchId as string
+      // Exchange 6 alternating moves (Alice drops col 0, Bob drops col 1)
+      for (let round = 0; round < 3; round++) {
+        const expectedAfterAlice = round * 2 + 1
+        aliceSock.emit('turn_match:move', { matchId, move: { col: 0 } })
+        await waitUntil(() => bobState?.turnNumber === expectedAfterAlice)
+        const expectedAfterBob = round * 2 + 2
+        bobSock.emit('turn_match:move', { matchId, move: { col: 1 } })
+        await waitUntil(() => aliceState?.turnNumber === expectedAfterBob)
+      }
+
+      // Verify mid-match reconnect/resume restores live Connect 4 PvP board state
+      bobSock.disconnect()
+      const bobResumed = await openC4('c4_p2', 'Bob', 'competition')
+      let bobResumedMatched: any = null
+      let bobResumedState: any = null
+      bobResumed.on('competition:matched', (p) => { bobResumedMatched = p })
+      bobResumed.on('turn_match:state', (p) => { bobResumedState = p })
+      bobResumed.on('turn_match:ended', (p) => { bobEnded = p })
+      bobResumed.on('authority:outcome', (p) => { bobOutcome = p })
+      bobResumed.emit('authority:resume', { instanceId: c4InstanceId })
+      const c4ResumedOk = await waitUntil(() => Boolean(bobResumedMatched && bobResumedState?.turnNumber === 6))
+      check(
+        'Mid-match reconnect restores live Connect 4 tournament PvP board state without losing turns',
+        c4ResumedOk && bobResumedMatched?.matchId === matchId && bobResumedState?.yourSeat === 'p2',
+      )
+
+      // Alice drops winning 4th disc in col 0
+      aliceSock.emit('turn_match:move', { matchId, move: { col: 0 } })
+      const settled = await waitUntil(() => Boolean(aliceEnded && bobEnded && aliceOutcome && bobOutcome))
+      check(
+        'Winning Connect 4 PvP move ends match, settles tournament winner, notifies both players, and cleans up session',
+        settled &&
+          aliceEnded?.winnerSeat === 'p1' &&
+          bobEnded?.winnerSeat === 'p1' &&
+          c4SettledWinner === 'c4_p1' &&
+          aliceOutcome?.winnerUserId === 'c4_p1' &&
+          bobOutcome?.winnerUserId === 'c4_p1' &&
+          aliceOutcome?.status === 'SETTLED' &&
+          !turnBasedPvpRuntime.hasSession(matchId),
+      )
+    } finally {
+      c4Runtime.close()
+      c4Clients.forEach((c) => c.disconnect())
+      await new Promise<void>((resolve) => c4Io.close(() => resolve()))
+    }
   }finally{
     db.query.users.findFirst=originalFind
     pool.query=originalQuery

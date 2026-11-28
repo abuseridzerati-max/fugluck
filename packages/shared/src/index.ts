@@ -7,6 +7,9 @@ export type { FixedTimestepLoop, FixedTimestepLoopOptions } from "./fixedTimeste
 export { createFixedTimestepLoop, FIXED_TIMESTEP_SEC } from "./fixedTimestepLoop";
 export type {
   ClientToServerEvents,
+  CompetitionErrorPayload,
+  CompetitionJoinedPayload,
+  CompetitionMatchedPayload,
   GuestLinkCreatedPayload,
   GuestLinkPendingPayload,
   InviteErrorPayload,

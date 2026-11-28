@@ -301,12 +301,14 @@ export const checkersPvpAdapter: TurnBasedPvpAdapter<CheckersPvpState, Record<st
 type PvpSeatPlayer = {
   userId: string;
   username: string;
-  socket: MatchmakingSocket;
+  socket?: MatchmakingSocket;
 };
 
 type TurnBasedPvpSession = {
   matchId: string;
   gameId: string;
+  mode: "PvP" | "Friend" | "Tournament";
+  instanceId?: string;
   adapter: TurnBasedPvpAdapter<any, any>;
   state: unknown;
   p1: PvpSeatPlayer;
@@ -347,12 +349,22 @@ export class TurnBasedPvpRuntime {
     return this.adapters.has(gameId);
   }
 
+  public getInitialClockMs(gameId: string): number {
+    return this.adapters.get(gameId)?.initialClockMs ?? 180_000;
+  }
+
+  public hasSession(matchId: string): boolean {
+    return this.sessions.has(matchId);
+  }
+
   public startSession(params: {
     matchId: string;
     gameId: string;
     seed: number;
     p1: PvpSeatPlayer;
     p2: PvpSeatPlayer;
+    mode?: "PvP" | "Friend" | "Tournament";
+    instanceId?: string;
     onComplete: (winnerSeat: TurnMatchSeat | null, reason: TurnMatchEndReason) => void | Promise<void>;
   }): boolean {
     const adapter = this.adapters.get(params.gameId);
@@ -373,6 +385,8 @@ export class TurnBasedPvpRuntime {
     const session: TurnBasedPvpSession = {
       matchId: params.matchId,
       gameId: params.gameId,
+      mode: params.mode ?? "PvP",
+      instanceId: params.instanceId,
       adapter,
       state,
       p1: { ...params.p1 },
@@ -389,7 +403,7 @@ export class TurnBasedPvpRuntime {
     this.sessions.set(params.matchId, session);
     this.broadcastState(session, now);
     logger.info(
-      `[turn-pvp] Started session match=${params.matchId} game=${params.gameId} p1=${params.p1.username} p2=${params.p2.username}`,
+      `[turn-pvp] Started session match=${params.matchId} mode=${session.mode} game=${params.gameId} p1=${params.p1.username} p2=${params.p2.username}`,
     );
     return true;
   }
@@ -507,6 +521,22 @@ export class TurnBasedPvpRuntime {
     }
   }
 
+  public forfeitByDisconnect(matchId: string, disconnectedUserId: string): boolean {
+    const session = this.sessions.get(matchId);
+    if (!session || session.ended) return false;
+    const winnerSeat: TurnMatchSeat | null =
+      session.p1.userId === disconnectedUserId
+        ? "p2"
+        : session.p2.userId === disconnectedUserId
+          ? "p1"
+          : null;
+    if (!winnerSeat) return false;
+    const now = Date.now();
+    this.deductElapsedClock(session, now);
+    this.finishSession(session, winnerSeat, "disconnect", now);
+    return true;
+  }
+
   public cleanupSession(matchId: string): void {
     const session = this.sessions.get(matchId);
     if (!session) return;
@@ -583,10 +613,10 @@ export class TurnBasedPvpRuntime {
   }
 
   private broadcastState(session: TurnBasedPvpSession, now: number): void {
-    if (session.p1.socket.connected) {
+    if (session.p1.socket?.connected) {
       session.p1.socket.emit("turn_match:state", this.buildStatePayload(session, "p1", now));
     }
-    if (session.p2.socket.connected) {
+    if (session.p2.socket?.connected) {
       session.p2.socket.emit("turn_match:state", this.buildStatePayload(session, "p2", now));
     }
   }
@@ -620,11 +650,11 @@ export class TurnBasedPvpRuntime {
       finalState: p2State,
     };
 
-    if (session.p1.socket.connected) {
+    if (session.p1.socket?.connected) {
       session.p1.socket.emit("turn_match:state", p1State);
       session.p1.socket.emit("turn_match:ended", p1Ended);
     }
-    if (session.p2.socket.connected) {
+    if (session.p2.socket?.connected) {
       session.p2.socket.emit("turn_match:state", p2State);
       session.p2.socket.emit("turn_match:ended", p2Ended);
     }

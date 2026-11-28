@@ -95,6 +95,37 @@ export class AuthorityStore {
       if(!t)throw Error('ILLEGAL_START');
       return { startAt: new Date(t.start_at).getTime(), deadline: new Date(t.deadline).getTime() };
   }
+  /** Directly activates a live 1v1 turn-based PvP tournament run without solo AI admission/ready steps. */
+  async activateDirectRun(id: string, durationMs: number) {
+    const r = (await pool.query('SELECT * FROM competition_authority_runs WHERE id=$1 AND owner_id=$2 AND lease_until>clock_timestamp() AND terminal_at IS NULL', [id, this.ownerId])).rows[0];
+    if (!r) throw Error('AUTHORITY_FENCED');
+    const sessions = (await pool.query('SELECT * FROM competition_authority_sessions WHERE run_id=$1', [id])).rows;
+    if (sessions.length !== 2) throw Error('AUTHORITY_CAPACITY');
+    for (const s of r.bracket_match_id ? [] : sessions) {
+      const cap = await this.accounting.captureEntry({ competitionInstanceId: r.instance_id, userId: s.user_id, idempotencyKey: `authority_capture:${s.id}` });
+      if (!cap.success) throw Error('CAPTURE_FAILED');
+    }
+    const t = (await pool.query(
+      `WITH run AS (
+        UPDATE competition_authority_runs
+        SET status='ACTIVE', start_at=clock_timestamp(), deadline=clock_timestamp()+$2*interval '1 millisecond'
+        WHERE id=$1 AND owner_id=$4 AND status='CREATED' AND lease_until>clock_timestamp() AND terminal_at IS NULL
+          AND (bracket_match_id IS NULL OR EXISTS(SELECT 1 FROM competition_tournaments WHERE instance_id=$3 AND state='PLAYING'))
+        RETURNING id, start_at, deadline
+      ), sessions AS (
+        UPDATE competition_authority_sessions SET status='ACTIVE' WHERE run_id IN (SELECT id FROM run) AND status IN ('CREATED','READY')
+      ), instance AS (
+        UPDATE competition_instances SET status='ACTIVE', started_at=COALESCE(started_at, (SELECT start_at FROM run)) WHERE id=$3 AND EXISTS(SELECT 1 FROM run)
+      ), participants AS (
+        UPDATE competition_participants SET status='PLAYING', score=NULL
+        WHERE instance_id=$3 AND user_id IN (SELECT user_id FROM competition_authority_sessions WHERE run_id=$1) AND EXISTS(SELECT 1 FROM run)
+      )
+      SELECT start_at, deadline FROM run`,
+      [id, Math.max(60_000, Math.round(durationMs)), r.instance_id, this.ownerId],
+    )).rows[0];
+    if (!t) throw Error('ILLEGAL_START');
+    return { startAt: new Date(t.start_at).getTime(), deadline: new Date(t.deadline).getTime() };
+  }
   async result(id: string, sessionId: string, score: number, ticks: number, reason: string) {
       const result = await pool.query(`WITH leased AS (SELECT id,instance_id,bracket_match_id FROM competition_authority_runs WHERE id=$2 AND owner_id=$7 AND lease_until>clock_timestamp() AND terminal_at IS NULL FOR UPDATE), session AS (
         UPDATE competition_authority_sessions SET status=CASE WHEN $6='FORFEIT' THEN 'FORFEITED' ELSE 'COMPLETED' END,terminal_at=clock_timestamp() WHERE id=$1 AND run_id IN (SELECT id FROM leased) AND status='ACTIVE' RETURNING id,user_id
