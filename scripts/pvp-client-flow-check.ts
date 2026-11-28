@@ -245,7 +245,115 @@ async function main() {
     );
   }
 
-  console.log(`\nStage 3 Client Flow: ${passed} passed, ${failed} failed`);
+  // -------------------------------------------------------------------------
+  // T29: Cancelled/aborted match messaging (outcome=void checked BEFORE you.status=forfeited)
+  // -------------------------------------------------------------------------
+  console.log("\nT29: Aborted/cancelled match messaging never mislabels player as forfeited");
+  {
+    const selectBanner = mod?.selectResolvedBanner as ((r: any) => any) | undefined;
+    const selectFinished = mod?.selectFinishedMatchCopy as ((m: any) => any) | undefined;
+
+    const abortedWithReason = selectBanner
+      ? selectBanner({
+          matchId: "match-t29-a",
+          outcome: "void",
+          you: { username: "Alice", score: null, reason: null, status: "forfeited" },
+          opponent: { username: "Bob", score: null, reason: null, status: "forfeited" },
+          canRematch: false,
+          reason: "Match cancelled — opponent failed to join in time. Your stake has been refunded.",
+        })
+      : null;
+
+    const abortedDefault = selectBanner
+      ? selectBanner({
+          matchId: "match-t29-b",
+          outcome: "void",
+          you: { username: "Alice", score: null, reason: null, status: "forfeited" },
+          opponent: { username: "Bob", score: null, reason: null, status: "forfeited" },
+          canRematch: false,
+        })
+      : null;
+
+    const realForfeitLoss = selectBanner
+      ? selectBanner({
+          matchId: "match-t29-c",
+          outcome: "loss",
+          you: { username: "Alice", score: null, reason: null, status: "forfeited" },
+          opponent: { username: "Bob", score: 150, reason: "done", status: "completed" },
+          canRematch: true,
+        })
+      : null;
+
+    const abortedLookupCopy = selectFinished
+      ? selectFinished({
+          matchId: "match-t29-d",
+          gameId: "space-blaster",
+          seed: 123,
+          currency: "COINS",
+          stake: 25,
+          status: "ABORTED",
+          yourUsername: "Alice",
+          opponentUsername: "Bob",
+          startedAt: "2026-11-29T00:00:00.000Z",
+          endedAt: "2026-11-29T00:00:20.000Z",
+          result: {
+            outcome: "void",
+            yourScore: 0,
+            opponentScore: 0,
+            winnerId: null,
+            statusReason: "Aborted: player failed to join in time",
+          },
+          turnMatchState: null,
+        })
+      : null;
+
+    check(
+      "T29a: outcome=void with you.status=forfeited shows CANCELLED + reason (never 'You forfeited')",
+      Boolean(
+        abortedWithReason &&
+          abortedWithReason.badge?.label === "CANCELLED" &&
+          typeof abortedWithReason.message === "string" &&
+          abortedWithReason.message.toLowerCase().includes("cancelled") &&
+          abortedWithReason.message.toLowerCase().includes("refunded") &&
+          !abortedWithReason.message.toLowerCase().includes("you forfeited"),
+      ),
+      `got=${JSON.stringify(abortedWithReason)}`,
+    );
+    check(
+      "T29b: outcome=void without custom reason falls back to cancelled/refunded copy",
+      Boolean(
+        abortedDefault &&
+          abortedDefault.badge?.label === "CANCELLED" &&
+          typeof abortedDefault.message === "string" &&
+          abortedDefault.message.toLowerCase().includes("cancelled") &&
+          abortedDefault.message.toLowerCase().includes("refunded") &&
+          !abortedDefault.message.toLowerCase().includes("you forfeited"),
+      ),
+      `got=${JSON.stringify(abortedDefault)}`,
+    );
+    check(
+      "T29c (control): genuine forfeit loss (outcome=loss, you.status=forfeited) still shows forfeit message",
+      Boolean(
+        realForfeitLoss &&
+          realForfeitLoss.badge?.label === "DEFEAT" &&
+          typeof realForfeitLoss.message === "string" &&
+          realForfeitLoss.message.toLowerCase().includes("you forfeited"),
+      ),
+      `got=${JSON.stringify(realForfeitLoss)}`,
+    );
+    check(
+      "T29d: MatchPage copy for ABORTED match shows Match Cancelled and stake refunded note",
+      Boolean(
+        abortedLookupCopy &&
+          abortedLookupCopy.headline === "Match Cancelled" &&
+          typeof abortedLookupCopy.note === "string" &&
+          abortedLookupCopy.note.toLowerCase().includes("refunded"),
+      ),
+      `got=${JSON.stringify(abortedLookupCopy)}`,
+    );
+  }
+
+  console.log(`\nStage 3/4 Client Flow: ${passed} passed, ${failed} failed`);
   process.exit(failed === 0 ? 0 : 1);
 }
 

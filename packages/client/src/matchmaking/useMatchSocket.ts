@@ -82,6 +82,7 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
   const intentionalDisconnectRef = useRef(false)
   const resolutionMatchIdRef = useRef<string | null>(null)
   const hasMatchRef = useRef(false)
+  const readyAckedMatchIdRef = useRef<string | null>(null)
   const [connectionState, setConnectionState] = useState<MatchmakingConnectionState>('connecting')
   const [match, setMatch] = useState<MatchedPayload | null>(null)
   const [resolution, setResolution] = useState<MatchResolvedPayload | null>(null)
@@ -257,6 +258,10 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
     socket.on('matched', (payload) => {
       hasMatchRef.current = true
       teardownInviteListeners()
+      if (mode.kind === 'queue' && readyAckedMatchIdRef.current !== payload.matchId) {
+        readyAckedMatchIdRef.current = payload.matchId
+        socket.emit('match:ready', { matchId: payload.matchId })
+      }
       setError(null)
       setGuestLinkCode(null)
       setConnectionState('matched')
@@ -286,7 +291,11 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
 
     socket.on('matchResolved', (payload) => {
       resolutionMatchIdRef.current = payload.matchId
-      setRematchState(payload.canRematch ? { kind: 'idle' } : { kind: 'unavailable', reason: 'Opponent left.' })
+      const unavailableReason =
+        payload.outcome === 'void'
+          ? (payload.reason ?? 'Match cancelled.')
+          : 'Opponent left.'
+      setRematchState(payload.canRematch ? { kind: 'idle' } : { kind: 'unavailable', reason: unavailableReason })
       setResolution(payload)
     })
 
@@ -362,7 +371,7 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
     // authoritative resume payload cannot be missed.
     void getGuestProof().then(guestTicket => {
       if (intentionalDisconnectRef.current) return;
-      socket.auth={...(socket.auth as Record<string,unknown>),guestTicket};
+      socket.auth={...(socket.auth as Record<string,unknown>),guestTicket,readyAck:true};
       socket.connect();
     }).catch(() => {
       if (intentionalDisconnectRef.current) return;

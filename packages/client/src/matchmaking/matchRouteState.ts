@@ -1,4 +1,4 @@
-import type { MatchLookupResponse } from '@fugluck/shared'
+import type { MatchLookupResponse, MatchResolvedPayload } from '@fugluck/shared'
 
 export const ACTIVE_MATCH_STORAGE_KEY = 'fugluck_active_match'
 export const LEGACY_ACTIVE_MATCH_STORAGE_KEY = 'arcadeclash_active_match'
@@ -185,4 +185,97 @@ export function reduceQueueEvent(
     reason: 'error',
     message: event.message?.trim() || 'Matchmaking could not start. Please try again.',
   }
+}
+
+export type ResolvedBannerBadge = {
+  label: string
+  color: string
+  bg: string
+  border: string
+}
+
+export type ResolvedBanner = {
+  message: string
+  badge: ResolvedBannerBadge
+}
+
+/**
+ * Selects the headline message and badge for casual `MatchResolvedPayload`.
+ * Checks `outcome === 'void'` BEFORE `you.status === 'forfeited'` so aborted/
+ * cancelled matches (no-show or watchdog) never falsely tell either player
+ * that they forfeited.
+ */
+export function selectResolvedBanner(resolution: MatchResolvedPayload): ResolvedBanner {
+  const { outcome, you, opponent } = resolution
+
+  if (outcome === 'void') {
+    return {
+      message: resolution.reason?.trim() || 'Match cancelled — your stake has been refunded.',
+      badge: {
+        label: 'CANCELLED',
+        color: '#94a3b8',
+        bg: 'rgba(148, 163, 184, 0.15)',
+        border: '#94a3b8',
+      },
+    }
+  }
+
+  const message =
+    you.status === 'forfeited'
+      ? 'You forfeited — no result submitted in time.'
+      : opponent.status === 'forfeited'
+        ? `${opponent.username} forfeited — no result submitted in time.`
+        : outcome === 'win'
+          ? '🏆 You Won the Match!'
+          : outcome === 'loss'
+            ? `${opponent.username} took the victory.`
+            : "It's a tie!"
+
+  const badge: ResolvedBannerBadge =
+    outcome === 'win'
+      ? { label: 'VICTORY', color: '#10b981', bg: 'rgba(16, 185, 129, 0.15)', border: '#10b981' }
+      : outcome === 'loss'
+        ? { label: 'DEFEAT', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.15)', border: '#ef4444' }
+        : { label: 'DRAW', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)', border: '#f59e0b' }
+
+  return { message, badge }
+}
+
+export type FinishedMatchCopy = {
+  headline: string
+  headlineColor: string
+  note: string | null
+}
+
+export function selectFinishedMatchCopy(match: MatchLookupResponse): FinishedMatchCopy {
+  if (match.status === 'ABORTED') {
+    return {
+      headline: 'Match Cancelled',
+      headlineColor: '#94a3b8',
+      note: 'Match cancelled — your stake has been refunded.',
+    }
+  }
+  if (match.status === 'VOIDED' || match.status === 'INTERRUPTED') {
+    return {
+      headline: 'Match Cancelled',
+      headlineColor: '#94a3b8',
+      note: 'Match ended early — your stake has been refunded.',
+    }
+  }
+  const outcome = match.result?.outcome ?? 'void'
+  const headline =
+    outcome === 'win'
+      ? 'Victory!'
+      : outcome === 'loss'
+        ? 'Defeat'
+        : outcome === 'draw'
+          ? 'Draw'
+          : 'Match Ended'
+  const headlineColor =
+    outcome === 'win'
+      ? '#10b981'
+      : outcome === 'loss'
+        ? '#f87171'
+        : 'var(--color-text)'
+  return { headline, headlineColor, note: null }
 }

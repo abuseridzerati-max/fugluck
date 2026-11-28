@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../auth/AuthContext'
 import { canNativeShare, copyTextToClipboard } from '../lib/clipboard'
 import { useMatchSocket, type MatchSocketMode, type QueueEndedNotice, type RematchState } from '../matchmaking/useMatchSocket'
+import { selectResolvedBanner } from '../matchmaking/matchRouteState'
 import { apiFetch } from '../lib/api'
 import { AuthorityCompetition } from './AuthorityCompetition'
 import { TurnBasedPvpMatch } from './TurnBasedPvpMatch'
@@ -730,25 +731,9 @@ function ResolvedPanel({
       message = `${opponent.username} forfeited the match.`
     }
   } else {
-    message = you.status === 'forfeited'
-      ? 'You forfeited — no result submitted in time.'
-      : opponent.status === 'forfeited'
-        ? `${opponent.username} forfeited — no result submitted in time.`
-        : outcome === 'void'
-          ? 'Result voided — a submitted score could not be verified.'
-          : outcome === 'win'
-            ? '🏆 You Won the Match!'
-            : outcome === 'loss'
-              ? `${opponent.username} took the victory.`
-              : "It's a tie!"
-
-    outcomeBadge = outcome === 'win'
-      ? { label: 'VICTORY', color: '#10b981', bg: 'rgba(16, 185, 129, 0.15)', border: '#10b981' }
-      : outcome === 'loss'
-        ? { label: 'DEFEAT', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.15)', border: '#ef4444' }
-        : outcome === 'draw'
-          ? { label: 'DRAW', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)', border: '#f59e0b' }
-          : { label: 'VOID', color: '#94a3b8', bg: 'rgba(148, 163, 184, 0.15)', border: '#94a3b8' }
+    const banner = selectResolvedBanner(resolution)
+    message = banner.message
+    outcomeBadge = banner.badge
   }
 
   const handleRematchClick = () => {

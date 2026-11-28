@@ -4,7 +4,7 @@ import MatchLoader from '../game-loader/MatchLoader'
 import { getClientGamePlugin } from '../games/registry'
 import { API_URL } from '../lib/api'
 import { getCachedGuestProof } from '../lib/guestId'
-import { selectMatchPageState, type MatchPageViewState } from '../matchmaking/matchRouteState'
+import { selectFinishedMatchCopy, selectMatchPageState, type MatchPageViewState } from '../matchmaking/matchRouteState'
 
 type MatchPageProps = {
   matchId: string
@@ -203,21 +203,7 @@ export default function MatchPage({
   if (viewState.kind !== 'finished') return null
   const match = viewState.match
   const title = getGameTitle(match.gameId)
-  const outcome = match.result?.outcome ?? 'void'
-  const headline =
-    outcome === 'win'
-      ? 'Victory!'
-      : outcome === 'loss'
-        ? 'Defeat'
-        : outcome === 'draw'
-          ? 'Draw'
-          : 'Match Ended'
-  const headlineColor =
-    outcome === 'win'
-      ? '#10b981'
-      : outcome === 'loss'
-        ? '#f87171'
-        : 'var(--color-text)'
+  const { headline, headlineColor, note } = selectFinishedMatchCopy(match)
 
   return (
     <main className="ac-fullscreen-center" style={{ textAlign: 'center', padding: 'var(--space-6)' }}>
@@ -225,7 +211,12 @@ export default function MatchPage({
         <p className="ac-text-muted" style={{ margin: '0 0 var(--space-1)', fontSize: 'var(--font-size-xs)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
           {title} · {match.status}
         </p>
-        <h1 style={{ margin: '0 0 var(--space-3)', color: headlineColor }}>{headline}</h1>
+        <h1 style={{ margin: '0 0 var(--space-2)', color: headlineColor }}>{headline}</h1>
+        {note && (
+          <p className="ac-text-muted" style={{ margin: '0 0 var(--space-3)', fontSize: 'var(--font-size-sm)' }}>
+            {note}
+          </p>
+        )}
 
         <div
           style={{
