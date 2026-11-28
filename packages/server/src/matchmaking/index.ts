@@ -179,6 +179,8 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
           { isGuest: Boolean(socket.data.isGuest) },
         );
 
+        authority.registerCompetitionSocket(socket.data.userId, joinResult.instanceId, socket);
+
         socket.emit("competition:joined", {
           instanceId: joinResult.instanceId,
           templateId: joinResult.templateId,
@@ -187,9 +189,13 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
           participantCapacity: joinResult.participantCapacity,
         });
 
-        // If instance is locked (2/2 for head to head), activate match
-        if(tournament)await new TournamentService(competitionAccounting(templateId)).process(joinResult.instanceId);
-        else if (joinResult.isLocked) {
+        // If instance is locked (full capacity), immediately process & start ready authority match
+        if (tournament) {
+          await new TournamentService(competitionAccounting(templateId)).process(joinResult.instanceId);
+          await authority.startReadyBracketMatches(joinResult.instanceId).catch((err) => {
+            logger.error("[competition] Immediate bracket launch failed; recovery loop will retry", err);
+          });
+        } else if (joinResult.isLocked) {
           await authority.create(joinResult.instanceId);
         }
       } catch (err: any) {

@@ -70,7 +70,7 @@ export default function CompetitionCatalog({ gameId, currency = 'GEL', onClose, 
         setTemplates(filteredTemplates); setRooms(filteredRooms)
         setRoomsKnown(Array.isArray(res.rooms))
         setAvailable((currency === 'COINS' ? res.playerMode === 'coins' : res.playerMode === 'sandbox') && res.joiningAvailable === true && Array.isArray(res.rooms))
-        const ownRoom = filteredRooms.find(room => room.viewerJoined && room.status === 'PENDING_ENTRANTS')
+        const ownRoom = filteredRooms.find(room => room.viewerJoined && ['PENDING_ENTRANTS', 'LOCKED', 'ACTIVE'].includes(room.status))
         const ownTemplate = filteredTemplates.find(template => template.id === ownRoom?.templateId)
         if (ownRoom && ownTemplate && !activeTemplateRef.current) { sessionStorage.setItem(`authority:${ownTemplate.id}`, ownRoom.id); setActiveTemplate(ownTemplate) }
       }).catch(() => { if (activeCatalogRequest.current === controller) setError(controller.signal.aborted ? 'catalogTimeout' : 'catalogError') })

@@ -39,8 +39,19 @@ export async function readCatalogRooms(templateIds: string[], viewerId?: string)
   if (!templateIds.length) return []
   const rows = await pool.query<{id:string}>(`SELECT DISTINCT ON (ci.template_id) ci.id
     FROM competition_instances ci LEFT JOIN competition_tournaments t ON t.instance_id=ci.id WHERE ci.template_id = ANY($1::text[])
-    AND ((ci.status='PENDING_ENTRANTS' AND ci.current_participants<ci.participant_capacity) OR (t.cycle_id IS NOT NULL AND ci.status IN ('LOCKED','ACTIVE')))
-    ORDER BY ci.template_id, ci.created_at ASC`, [templateIds])
+    AND (
+      (ci.status='PENDING_ENTRANTS' AND ci.current_participants<ci.participant_capacity)
+      OR (t.cycle_id IS NOT NULL AND ci.status IN ('LOCKED','ACTIVE'))
+      OR ($2::text IS NOT NULL AND ci.status IN ('LOCKED','ACTIVE') AND EXISTS (
+        SELECT 1 FROM competition_participants cp
+        WHERE cp.instance_id=ci.id AND cp.user_id=$2 AND cp.rank IS NULL
+      ))
+    )
+    ORDER BY ci.template_id,
+      CASE WHEN $2::text IS NOT NULL AND EXISTS (
+        SELECT 1 FROM competition_participants cp WHERE cp.instance_id=ci.id AND cp.user_id=$2 AND cp.rank IS NULL
+      ) THEN 0 ELSE 1 END,
+      ci.created_at ASC`, [templateIds, viewerId ?? null])
   const instances = await Promise.all(rows.rows.map(row => instanceService.getPublicInstanceSummary(row.id)))
   return instances.filter(Boolean).map(instance => ({ id:instance!.id,templateId:instance!.templateId,
     currentParticipants:instance!.currentParticipants,participantCapacity:instance!.participantCapacity,

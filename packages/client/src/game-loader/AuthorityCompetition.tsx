@@ -136,7 +136,11 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
         if(['SETTLED','CANCELLED','VOIDED'].includes(result.instance.status)||result.instance.tournament?.playerState==='ELIMINATED') {
           complete=true;setTerminal(true);setActive(false);setCanCancel(false);sessionStorage.removeItem(storageKey);neutral();reportComplete()
         } else if(!binding.current&&result.instance.status==='PENDING_ENTRANTS')say('waiting')
-        else if(!binding.current&&result.instance.tournament){pendingRecovery=true;say('knockout.nextRound')}
+        else if(!binding.current&&['LOCKED','ACTIVE'].includes(result.instance.status)){
+          pendingRecovery=true
+          if(socket.connected)socket.emit('authority:resume',{instanceId})
+          say(result.instance.tournament&&result.instance.status==='ACTIVE'&&result.instance.tournament.playerState==='WAITING'?'knockout.nextRound':'starting')
+        } else if(!binding.current&&result.instance.tournament){pendingRecovery=true;say('knockout.nextRound')}
       } catch { if(!disposed&&!complete&&!binding.current)say('waitingRetry') }
       finally {window.clearTimeout(timeout);reading=null}
     }
@@ -159,7 +163,14 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       if(instanceId) socket.emit('authority:resume',{instanceId})
       else socket.emit('competition:join',{templateId})
     })
-    socket.on('competition:joined',p=>{instanceId=p.instanceId;waitingInstance.current=p.instanceId;sessionStorage.setItem(storageKey,p.instanceId);say('waiting');void readInstance();void refresh.current()})
+    socket.on('competition:joined',p=>{
+      instanceId=p.instanceId;waitingInstance.current=p.instanceId;sessionStorage.setItem(storageKey,p.instanceId)
+      if(!binding.current){
+        if(p.currentParticipants>=p.participantCapacity){pendingRecovery=true;say('starting')}
+        else say('waiting')
+      }
+      void readInstance();void refresh.current()
+    })
     socket.on('competition:cancelled',()=>{complete=true;sessionStorage.removeItem(storageKey);setTerminal(true);setCanCancel(false);reportComplete();void readInstance();void refresh.current();cancelled.current?.()})
     socket.on('competition:error',p=>say(`errors.${competitionErrorKey(p.code)}`))
     socket.on('authority:error',p=>{
@@ -318,7 +329,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
     }
     triggerSend.current = sendControls
     const send=setInterval(sendControls,50)
-    const retry=setInterval(()=>{if(pendingRecovery&&!complete&&socket.connected&&instanceId)socket.emit('authority:resume',{instanceId})},3000)
+    const retry=setInterval(()=>{if(pendingRecovery&&!binding.current&&!complete&&socket.connected&&instanceId)socket.emit('authority:resume',{instanceId})},1500)
     const neutral=()=>{controls.current={left:false,right:false,up:false,down:false,fire:false};keyControls.current={left:false,right:false,up:false,down:false,fire:false};activePointers.current.clear();swipeState.current={pointerId:null,x:0,y:0,consumed:false};hopPulses.current={hopUp:false,hopDown:false,hopLeft:false,hopRight:false};movePulses.current={moveUp:false,moveDown:false,moveLeft:false,moveRight:false};pendingCell.current={};pendingChessMove.current={};pendingC4Move.current={};pendingChkMove.current={};dropPulse.current=false;firePulse.current=false}
     const visibility=()=>{if(document.hidden){neutral();diagnosticRequested.current=false}}
     const key=(event:KeyboardEvent,down:boolean)=>{

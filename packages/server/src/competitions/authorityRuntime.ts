@@ -194,6 +194,8 @@ export function getActiveAuthorityMatchesLive(nowMs = Date.now()) {
 export class AuthorityRuntime {
   readonly runs=new Map<string,Run>();
   readonly metrics={ticks:0,tickMs:0,maxTickMs:0,snapshots:0,bytes:0,maxLeaseRoundtripMs:0};
+  private readonly competitionSockets=new Map<string,MatchmakingSocket>();
+  private readonly latestCompetitionSocketByUser=new Map<string,MatchmakingSocket>();
   private recoveryTimer:ReturnType<typeof setInterval>;
   private leaseTimer:ReturnType<typeof setInterval>;
   private renewing=false;
@@ -222,30 +224,74 @@ export class AuthorityRuntime {
     },500);this.leaseTimer.unref();
     this.recoveryTimer=setInterval(()=>{
       if(this.recovering)return;this.recovering=true;
-      void store.recover().then(()=>this.pumpTournaments()).then(()=>{this.recoveryFailed=false}).catch(()=>{
-        if(!this.recoveryFailed)logger.warn('[authority] Recovery delayed; durable outcomes are preserved and will retry.');
+      void store.recover().then(()=>this.pumpTournaments()).then(()=>{this.recoveryFailed=false}).catch(err=>{
+        if(!this.recoveryFailed)logger.warn('[authority] Recovery delayed; durable outcomes are preserved and will retry.',err instanceof Error?err.message:String(err));
         this.recoveryFailed=true;
       }).finally(()=>{this.recovering=false;});
     },1000);
     this.recoveryTimer.unref();
   }
+  /** Records the exact socket participating in a competition so presence-only sockets (e.g. InviteProvider) cannot hijack authority:session delivery. */
+  registerCompetitionSocket(userId:string,instanceId:string,socket:MatchmakingSocket) {
+    if(!socket.connected)return;
+    this.competitionSockets.set(`${instanceId}:${userId}`,socket);
+    this.latestCompetitionSocketByUser.set(userId,socket);
+  }
+  private resolvePlayerSocket(instanceId:string,userId:string):MatchmakingSocket|undefined {
+    const scoped=this.competitionSockets.get(`${instanceId}:${userId}`);
+    if(scoped?.connected)return scoped;
+    if(scoped)this.competitionSockets.delete(`${instanceId}:${userId}`);
+    const latest=this.latestCompetitionSocketByUser.get(userId);
+    if(latest?.connected)return latest;
+    if(latest)this.latestCompetitionSocketByUser.delete(userId);
+    return getOnlineSocket(userId);
+  }
   private findRun(instanceId:string,userId:string,matchId?:string){
     return [...this.runs.values()].find(r=>r.instanceId===instanceId&&(!matchId||r.matchId===matchId)&&r.players.some(p=>p.userId===userId));
+  }
+  /** Immediately launches READY bracket matches (optionally scoped to one instance) with per-match error isolation. */
+  async startReadyBracketMatches(instanceId?:string){
+    if(this.closed)return;
+    const ready=(await pool.query(
+      `SELECT b.id,b.instance_id FROM competition_bracket_matches b JOIN competition_tournaments t ON t.instance_id=b.instance_id
+       LEFT JOIN competition_special_cycles cy ON cy.id=t.cycle_id
+       WHERE b.state='READY' AND t.state='PLAYING' AND ($1::text IS NULL OR b.instance_id=$1)
+         AND (cy.id IS NULL OR cy.starts_at<=clock_timestamp())
+       ORDER BY b.instance_id,b.round,b.position LIMIT 32`,
+      [instanceId??null],
+    )).rows;
+    for(const b of ready){
+      if(this.closed)return;
+      // A second process may win this slot. Durable row and unique live-run locks decide ownership.
+      try{
+        await this.create(b.instance_id,b.id);
+      }catch(e){
+        const message=e instanceof Error?e.message:String(e);
+        if(message!=='BRACKET_NOT_READY'){
+          logger.error('[authority] Failed to start ready bracket match',JSON.stringify({instanceId:b.instance_id,bracketMatchId:b.id,error:message}));
+        }
+      }
+    }
   }
   /** Persisted jobs also finish after the new-entry switch is turned off. */
   async pumpTournaments(){
     if(this.closed)return;
-    if(knockoutEnabled()&&Date.now()-this.catalogAt>60000){await ensureTournamentCatalog();this.catalogAt=Date.now();}
-    if(coinTournamentsEnabled()&&Date.now()-this.coinCatalogAt>60000){await ensureCoinTournamentCatalog();this.coinCatalogAt=Date.now();}
-    await new TournamentService(this.store.accounting).recover();
+    if(knockoutEnabled()&&Date.now()-this.catalogAt>60000){
+      try{await ensureTournamentCatalog();this.catalogAt=Date.now();}
+      catch(e){logger.error('[authority] Failed to sync GEL knockout catalog:',e instanceof Error?e.message:String(e));}
+    }
+    if(coinTournamentsEnabled()&&Date.now()-this.coinCatalogAt>60000){
+      try{await ensureCoinTournamentCatalog();this.coinCatalogAt=Date.now();}
+      catch(e){logger.error('[authority] Failed to sync Coins tournament catalog:',e instanceof Error?e.message:String(e));}
+    }
+    try{
+      await new TournamentService(this.store.accounting).recover();
+    }catch(e){
+      logger.error('[authority] Tournament service recovery error:',e instanceof Error?e.message:String(e));
+    }
     const active=(await pool.query("SELECT instance_id FROM competition_tournaments WHERE state='PLAYING'")).rows.map(r=>r.instance_id);
     for(const r of this.runs.values())if(r.bracketMatchId&&!active.includes(r.instanceId)&&!r.stopped)void this.finish(r,'TOURNAMENT_VOIDED',undefined,true);
-    const ready=(await pool.query(`SELECT b.id,b.instance_id FROM competition_bracket_matches b JOIN competition_tournaments t ON t.instance_id=b.instance_id
-      LEFT JOIN competition_special_cycles cy ON cy.id=t.cycle_id WHERE b.state='READY' AND t.state='PLAYING' AND (cy.id IS NULL OR cy.starts_at<=clock_timestamp()) ORDER BY b.instance_id,b.round,b.position LIMIT 32`)).rows;
-    for(const b of ready){if(this.closed)return;
-      // A second process may win this slot. Durable row and unique live-run locks decide ownership.
-      try{await this.create(b.instance_id,b.id);}catch(e){if((e as Error).message!=='BRACKET_NOT_READY')throw e;}
-    }
+    await this.startReadyBracketMatches();
   }
   register(socket:MatchmakingSocket) {
     let windowStart=performance.now(),messages=0,lastResume=-Infinity;
@@ -258,6 +304,9 @@ export class AuthorityRuntime {
     };
     socket.on('authority:resume',guarded(async p=>{
       if(performance.now()-lastResume<500)throw Error('RESUME_RATE');lastResume=performance.now();
+      if(typeof p.instanceId==='string'&&p.instanceId){
+        this.registerCompetitionSocket(socket.data.userId,p.instanceId,socket);
+      }
       const r=this.findRun(p.instanceId,socket.data.userId);
       if(!r) {
         const outcome=await this.store.resumeOutcome(p.instanceId,socket.data.userId);
@@ -291,7 +340,10 @@ export class AuthorityRuntime {
           if(r.stopped)return;
           Object.assign(r,timing); r.startMono=performance.now()+timing.startAt-Date.now();
           r.players.forEach(a=>{a.state='ACTIVE';});
-        } catch { await this.finish(r,'START_FAILED',undefined,true); }
+        } catch (err) {
+          logger.error('[authority] Failed to start run',JSON.stringify({instanceId:r.instanceId,matchId:r.matchId,error:err instanceof Error?err.message:String(err)}));
+          await this.finish(r,'START_FAILED',undefined,true);
+        }
       }
       } finally {if(player.readyPendingEpoch===p.epoch)player.readyPendingEpoch=undefined;}
     }));
@@ -310,6 +362,8 @@ export class AuthorityRuntime {
       await this.finish(r,'EXPLICIT_FORFEIT',opponent.socket?.connected?player.userId:undefined,!opponent.socket?.connected);
     }));
     socket.on('disconnect',()=>{
+      for(const [key,registered] of this.competitionSockets.entries()) if(registered.id===socket.id) this.competitionSockets.delete(key);
+      if(this.latestCompetitionSocketByUser.get(socket.data.userId)?.id===socket.id) this.latestCompetitionSocketByUser.delete(socket.data.userId);
       for(const r of this.runs.values()) for(const p of r.players) if(p.socket?.id===socket.id) { p.disconnectedAt=performance.now(); r.plugin.resetControls(p.gameState,false); }
     });
   }
@@ -348,7 +402,7 @@ export class AuthorityRuntime {
     const r:Run={...record,gameId:record.gameId,version:record.version,plugin,players:record.sessions.map(s=>({ ...s,state:'CREATED',gameState:plugin.createState(record.seed),disconnectedAt:now,snapshots:new Map(),snapshotSeq:0,pending:Promise.resolve() })),created:now,createdWallMs:Date.now(),startAt:null,deadline:null,startMono:null,ticks:0,snapshot:0,stopped:false,starting:false,leaseConfirmed:now,lastSnapshot:now,delivery:{generated:0,emitAttempts:0,backpressure:0,bytes:0,maxBytes:0,maxCreationToEmitMs:0,transports:{}},metrics:{activeLeaseMaxMs:0,waitingLeaseMaxMs:0,finalizingLeaseMaxMs:0,maxSnapshotGapMs:0,controls:0,maxTickMs:0,startMs:0,snapshotMs:0,maxSnapshotMs:0,snapshots:0,bindMaxMs:0,resultWriteMaxMs:0},timer:null!};
     this.runs.set(bracketMatchId?record.matchId:instanceId,r);
     r.timer=setInterval(()=>this.tick(r),4); r.timer.unref();
-    for(const p of r.players) { const socket=getOnlineSocket(p.userId); if(socket) await this.bind(r,p,socket); }
+    for(const p of r.players) { const socket=this.resolvePlayerSocket(r.instanceId,p.userId); if(socket) await this.bind(r,p,socket); }
     return r;
   }
   snapshot(r:Run,p:Player,reliable=false) {
@@ -460,6 +514,8 @@ export class AuthorityRuntime {
   close() {
     if(this.closed)return;this.closed=true;
     activeAuthorityRuntimes.delete(this);
+    this.competitionSockets.clear();
+    this.latestCompetitionSocketByUser.clear();
     logger.info('[authority] runtime metrics',JSON.stringify({...this.metrics,averageRunTickMs:this.metrics.ticks?this.metrics.tickMs/this.metrics.ticks:0}));
     clearInterval(this.recoveryTimer);clearInterval(this.leaseTimer);
     for(const r of this.runs.values()){r.stopped=true;clearInterval(r.timer);}

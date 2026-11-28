@@ -72,9 +72,14 @@ export async function materializeTournamentProduct(c:PoolClient,gameId:string,te
     VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[id,gameId,terms.product,terms,cycleId,provenance]);
   return id;
 }
+export const GEL_KNOCKOUT_CONFIG_GAMES = ['space-blaster', 'cyber-hopper'] as const;
+
 export async function ensureTournamentCatalog(now=Date.now()) {
   return tournamentTx(async c=>{
-    const games=getCertifiedGameIds();
+    // competition_product_configs enforces CHECK(game_id IN ('space-blaster','cyber-hopper')) in migration 0013.
+    // Keep GEL knockout config materialization scoped to those supported games; Coins tournaments
+    // use ensureCoinTournamentCatalog() across all 10 certified games without touching this table.
+    const games=getCertifiedGameIds().filter(game=>(GEL_KNOCKOUT_CONFIG_GAMES as readonly string[]).includes(game));
     let configs=(await c.query('SELECT game_id,revision,config FROM competition_product_configs WHERE game_id=ANY($1::text[]) AND active',[games])).rows;
     if(configs.length!==games.length){
       const missing=games.filter(game=>!configs.some(row=>row.game_id===game)).map(game=>({game_id:game,config:defaultTournamentConfig(game)}));
