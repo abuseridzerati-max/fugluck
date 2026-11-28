@@ -8,6 +8,7 @@ import { matchesHistory } from "../db/schema";
 import {
   ensureMatchSettlementsTable,
   escrowMatchStakes,
+  getBalances,
   payoutWinnerInTransaction,
   refundMatchSettlementInTransaction,
 } from "../wallet/ledger";
@@ -170,6 +171,22 @@ const matches = new Map<string, MatchState>();
 const socketToMatch = new Map<MatchmakingSocket, string>();
 // Map key `${matchId}:${userId}` -> disconnect grace period timer
 const disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+// Users currently inside an in-flight createMatch DB transaction (tracked synchronously
+// before the first await until after the match is registered in `matches` or cleaned up).
+const inFlightMatchUsers = new Set<string>();
+
+export function isUserInActiveMatch(userId: string): boolean {
+  for (const match of matches.values()) {
+    if (match.players[0].userId === userId || match.players[1].userId === userId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isUserInActiveOrInFlightMatch(userId: string): boolean {
+  return inFlightMatchUsers.has(userId) || isUserInActiveMatch(userId);
+}
 
 function playerFor(match: MatchState, socket: MatchmakingSocket): MatchPlayer | null {
   if (match.players[0].socket === socket) return match.players[0];
@@ -392,19 +409,35 @@ export function getMatchIdForSocket(socket: MatchmakingSocket): string | undefin
   return socketToMatch.get(socket);
 }
 
-export async function createMatch(
+export type CreateMatchOutcome = {
+  matchId: string | null;
+  insufficientUserIds?: string[];
+};
+
+async function createMatchInternal(
   gameId: string,
   a: QueueEntry,
   b: QueueEntry,
   seed: number,
   requestedMatchId?: string,
   mode: LiveMatchMode = "PvP",
-): Promise<string | null> {
+): Promise<CreateMatchOutcome> {
   if (a.currency !== "COINS" || b.currency !== "COINS" || a.currency !== b.currency || a.stake !== b.stake) {
     a.socket.emit("queueError", { message: "Only matching casual Coins settings are supported." });
     b.socket.emit("queueError", { message: "Only matching casual Coins settings are supported." });
-    return null;
+    return { matchId: null };
   }
+
+  // Idempotent retry: an already-active match with the same requestedMatchId is a no-op.
+  if (requestedMatchId && matches.has(requestedMatchId)) {
+    return { matchId: null };
+  }
+
+  // Prevent concurrent match creations from double-matching or double-escrowing the same user.
+  if (inFlightMatchUsers.has(a.userId) || inFlightMatchUsers.has(b.userId)) {
+    return { matchId: null };
+  }
+
   // SECURITY INVARIANT: Self-match guard is enforced by queue deduplication.
   // Both sides share the exact same server-issued match.seed.
   // GUEST INVARIANT: Matches involving an unauthenticated guest strictly enforce stake = 0 (Free Play).
@@ -436,6 +469,9 @@ export async function createMatch(
     resolutionRetryTimer: null,
   };
 
+  inFlightMatchUsers.add(a.userId);
+  inFlightMatchUsers.add(b.userId);
+
   try {
     await ensureMatchesHistoryTable();
     const created = await db.transaction(async (tx) => {
@@ -464,10 +500,11 @@ export async function createMatch(
 
     // Duplicate creation attempts are an idempotent no-op. In particular,
     // they cannot duplicate escrow or emit a second matched event.
-    if (!created) return null;
+    if (!created) return { matchId: null };
 
     // In-memory activation and client notification happen only after the DB
-    // transaction containing the ACTIVE row and both escrow debits commits.
+    // transaction containing the ACTIVE row and both escrow debits commits,
+    // and BEFORE `finally` releases in-flight tracking (zero gap).
     matches.set(matchId, match);
     socketToMatch.set(a.socket, matchId);
     socketToMatch.set(b.socket, matchId);
@@ -485,16 +522,68 @@ export async function createMatch(
       });
     }
 
-    return matchId;
+    return { matchId };
   } catch (err) {
     logger.error(`[matches] Match creation/escrow failed for ${matchId}:`, err);
-    const message = err instanceof Error && err.message.includes("insufficient")
-      ? "A player no longer has enough balance for this wager."
-      : "Could not reserve both wagers. No match was started.";
+    if (err instanceof Error && err.message.includes("insufficient")) {
+      const insufficientUserIds: string[] = [];
+      if (err.message.startsWith("Player 2 has insufficient")) {
+        insufficientUserIds.push(b.userId);
+      } else if (err.message.startsWith("Player 1 has insufficient")) {
+        insufficientUserIds.push(a.userId);
+        try {
+          const bBalances = await getBalances(b.userId);
+          if (bBalances.coins < stake) {
+            insufficientUserIds.push(b.userId);
+          }
+        } catch {
+          // If secondary balance read fails, do not blame b.
+        }
+      } else {
+        insufficientUserIds.push(a.userId, b.userId);
+      }
+
+      const insufficientMessage = "You do not have enough COINS for this wager.";
+      if (insufficientUserIds.includes(a.userId) && a.socket.connected) {
+        a.socket.emit("queueError", { message: insufficientMessage });
+      }
+      if (insufficientUserIds.includes(b.userId) && b.socket.connected) {
+        b.socket.emit("queueError", { message: insufficientMessage });
+      }
+      return { matchId: null, insufficientUserIds };
+    }
+
+    const message = "Could not reserve both wagers. No match was started.";
     a.socket.emit("queueError", { message });
     b.socket.emit("queueError", { message });
-    return null;
+    return { matchId: null };
+  } finally {
+    inFlightMatchUsers.delete(a.userId);
+    inFlightMatchUsers.delete(b.userId);
   }
+}
+
+export async function createMatchForQueue(
+  gameId: string,
+  a: QueueEntry,
+  b: QueueEntry,
+  seed: number,
+  requestedMatchId?: string,
+  mode: LiveMatchMode = "PvP",
+): Promise<CreateMatchOutcome> {
+  return createMatchInternal(gameId, a, b, seed, requestedMatchId, mode);
+}
+
+export async function createMatch(
+  gameId: string,
+  a: QueueEntry,
+  b: QueueEntry,
+  seed: number,
+  requestedMatchId?: string,
+  mode: LiveMatchMode = "PvP",
+): Promise<string | null> {
+  const result = await createMatchInternal(gameId, a, b, seed, requestedMatchId, mode);
+  return result.matchId;
 }
 
 export async function resolveTurnBasedMatch(

@@ -20,17 +20,25 @@ import {
   handleRespondInvite,
 } from "./invites";
 import {
-  createMatch,
+  createMatchForQueue,
   handleDeclineRematch,
   handleDisconnect,
   handleReconnect,
   handleRequestRematch,
   isSocketInMatch,
+  isUserInActiveOrInFlightMatch,
   recoverOrphanMatches,
   submitScore,
 } from "./matches";
 import { getOnlineSocket, registerPresence, unregisterPresence } from "./presence";
-import { enqueue, generateSeed, getPublicQueueState, isValidGameId, setOnQueueChange, tryPair } from "./queue";
+import {
+  clearAllSeeks,
+  generateSeed,
+  getPublicQueueState,
+  handleCancelQueue,
+  handleJoinQueue,
+  setOnQueueChange,
+} from "./queue";
 import { socketAuthMiddleware, guardSocketSession, type MatchmakingSocket, type MatchmakingSocketData } from "./socketAuth";
 import { turnBasedPvpRuntime } from "./turnBasedPvp";
 
@@ -72,6 +80,7 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
   io.close = (...args: Parameters<typeof io.close>) => {
     authority.close();
     turnBasedPvpRuntime.close();
+    clearAllSeeks();
     return closeSockets(...args);
   };
   io.engine.on('close', () => {
@@ -101,32 +110,16 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
         return;
       }
 
-      if (!payload || typeof payload.gameId !== "string" || !isValidGameId(payload.gameId)) {
-        socket.emit("queueError", { message: "Unknown game." });
-        return;
-      }
+      await handleJoinQueue(socket, payload, {
+        isUserBusy: isUserInActiveOrInFlightMatch,
+        clearPendingInvites: clearPendingInvitesForMatchStart,
+        launchMatch: (gameId, a, b) => createMatchForQueue(gameId, a, b, generateSeed()),
+      });
+    });
 
-      if (payload.currency !== undefined && payload.currency !== "COINS") {
-        socket.emit("queueError", { message: "Only COINS are supported for casual matchmaking." });
-        return;
-      }
-
-      const currency = "COINS" as const;
-      let stake = typeof payload.stake === "number" && Number.isFinite(payload.stake) && payload.stake > 0 ? Math.floor(payload.stake) : 0;
-      if (stake > 100_000) stake = 100_000;
-
-      if (stake > 0 && socket.data.isGuest) {
-        socket.emit("queueError", { message: "guests_cannot_wager" });
-        return;
-      }
-
-      enqueue(payload.gameId, socket, currency, stake);
-      const pair = tryPair(payload.gameId, currency, stake);
-      if (pair) {
-        const [a, b] = pair;
-        clearPendingInvitesForMatchStart(a.socket, b.socket);
-        await createMatch(payload.gameId, a, b, generateSeed());
-      }
+    socket.on("cancelQueue", () => {
+      if (!checkSocketRateLimit(socket.id, "cancelQueue", 10, 10_000)) return;
+      handleCancelQueue(socket);
     });
 
     const handleJoinCompetition = async (payload: any) => {

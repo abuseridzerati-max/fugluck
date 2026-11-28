@@ -222,6 +222,7 @@ export interface ClientToServerEvents {
   'authority:resume': (payload: { instanceId: string }) => void;
   'authority:forfeit': (payload: AuthorityBinding) => void;
   joinQueue: (payload: JoinQueuePayload) => void;
+  cancelQueue: () => void;
   submitScore: (payload: SubmitScorePayload) => void;
   visibilityHidden: (payload: VisibilityHiddenPayload) => void;
   inviteFriend: (payload: InviteFriendPayload) => void;
@@ -252,6 +253,8 @@ export interface ServerToClientEvents {
   matched: (payload: MatchedPayload) => void;
   matchResolved: (payload: MatchResolvedPayload) => void;
   queueError: (payload: QueueErrorPayload) => void;
+  queueCancelled?: () => void;
+  queueExpired?: (payload: { gameId: string; currency: "COINS"; stake: number; message: string }) => void;
   inviteReceived: (payload: InviteReceivedPayload) => void;
   inviteRejected: (payload: InviteRejectedPayload) => void;
   inviteError: (payload: InviteErrorPayload) => void;
