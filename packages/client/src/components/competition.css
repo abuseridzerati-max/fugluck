@@ -40,6 +40,18 @@
 .competition-ux .competition-primary.is-joined:disabled{background:#0f3d2b;border-color:var(--color-primary,#10b981);color:#a7f3d0;opacity:1}
 .competition-card-waiting{font-size:13px;line-height:1.5;color:#a7f3d0;text-align:center}.competition-card-waiting p{margin:0}.competition-card-waiting .competition-secondary{color:#a7f3d0}
 .competition-play[hidden]{display:none}
+.competition-play--fullscreen{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;margin:0;padding:0;z-index:120;background:var(--color-bg,#070a10);display:flex;flex-direction:column;overflow:hidden}
+.competition-play--fullscreen .competition-play__header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(var(--space-2,8px) + var(--safe-top,0px)) max(var(--space-4,16px),var(--safe-right,0px)) var(--space-2,8px) max(var(--space-4,16px),var(--safe-left,0px));background:rgba(10,14,24,.96);border-bottom:1px solid var(--color-border);flex-shrink:0;min-height:48px;box-sizing:border-box}
+.competition-play__header-left{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
+.competition-play__title{font-size:var(--font-size-sm,13px);font-weight:700;color:var(--color-text,#f8fafc);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.competition-play__badge{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:9999px;font-size:11px;font-weight:700;letter-spacing:.03em;white-space:nowrap;flex-shrink:0;background:rgba(245,158,11,.14);border:1px solid rgba(251,191,36,.42);color:#fbbf24}
+.competition-play__status-inline{font-size:12px;color:var(--color-text-muted,#94a3b8);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
+.competition-play__header-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.competition-play__stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;background:#070a10;overflow:hidden;padding-bottom:var(--safe-bottom,0px);overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.competition-play__arcade-canvas{width:100%;height:100%;max-width:100%;max-height:100%;aspect-ratio:16 / 9;object-fit:contain;display:block}
+.competition-play__overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(7,10,16,.84);z-index:2}
+.competition-play--fullscreen .competition-play-controls{margin:0;padding:8px 12px max(8px,env(safe-area-inset-bottom,0px));background:rgba(10,14,24,.96);border-top:1px solid var(--color-border);flex-shrink:0}
+@media(max-width:600px){.competition-play--fullscreen{padding:0}.competition-play__status-inline{display:none}}
 .competition-notice.is-coins{border-color:var(--color-secondary-border,rgba(245,158,11,.34));background:rgba(245,158,11,.08)}.competition-notice.is-coins strong{color:var(--color-secondary-hover,#fbbf24)}.competition-coins-balance{font-family:var(--font-mono);font-weight:700;color:var(--color-secondary-hover,#fbbf24);font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
 
 /* Grouped compact competition catalog */

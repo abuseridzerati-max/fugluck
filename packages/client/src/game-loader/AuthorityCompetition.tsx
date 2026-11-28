@@ -570,12 +570,49 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
   const terms=instance??template
   const isLivePvp=Boolean(pvpMatch&&!terminal)
   const preparing=hasSession&&!isLivePvp&&!active&&!terminal&&(status==='starting'||status==='countdown')
+  const isFullscreenActive=Boolean(hasSession&&!terminal&&(isLivePvp||active||preparing))
   const inLobby=Boolean(renderLobby&&!enteredPlay&&!terminal)
   const cancel=()=>{if(waitingInstance.current)connection.current?.emit('competition:cancel',{instanceId:waitingInstance.current})}
-  return <>{inLobby&&renderLobby?.({instance,status,canCancel,cancel,retry:()=>refreshInstance.current?.()})}<section hidden={inLobby} className="competition-play competition-ux" lang={i18n.resolvedLanguage}>
-    <header className="competition-play-header"><h2>{gameTitle}</h2>{!terminal&&<span className="competition-test-label">{t(terms?.currency==='COINS'?'competition.coinsLabel':'competition.testLabel')}</span>}</header>
-    {instance?.tournament?.currentMatch&&!terminal&&<p>{t(`competition.knockout.rounds.${instance.tournament.currentMatch.roundName}`)}</p>}
-    {terminal?<CompetitionResult instance={instance} userId={user?.id} onRetry={()=>refreshInstance.current?.()}/>:!hasSession?<div className="competition-waiting">
+  const roundLabel=instance?.tournament?.currentMatch?.roundName
+    ? t(`competition.knockout.rounds.${instance.tournament.currentMatch.roundName}`, { defaultValue: instance.tournament.currentMatch.roundName })
+    : null
+  const tournamentBadge=roundLabel
+    ? `${t('competition.title', { defaultValue: 'Tournament' })} · ${roundLabel}`
+    : t('competition.title', { defaultValue: 'Tournament' })
+
+  useEffect(()=>{
+    if(!isFullscreenActive)return
+    const prevHtmlOverflow=document.documentElement.style.overflow
+    const prevBodyOverflow=document.body.style.overflow
+    document.documentElement.style.overflow='hidden'
+    document.body.style.overflow='hidden'
+    window.dispatchEvent(new Event('resize'))
+    return()=>{
+      document.documentElement.style.overflow=prevHtmlOverflow
+      document.body.style.overflow=prevBodyOverflow
+    }
+  },[isFullscreenActive])
+
+  return <>{inLobby&&renderLobby?.({instance,status,canCancel,cancel,retry:()=>refreshInstance.current?.()})}<section hidden={inLobby} className={`competition-play competition-ux${isFullscreenActive?' competition-play--fullscreen':''}`} lang={i18n.resolvedLanguage}>
+    {isFullscreenActive ? (
+      <header className="competition-play__header">
+        <div className="competition-play__header-left">
+          <span className="competition-play__title">{gameTitle}</span>
+          <span className="competition-play__badge">{tournamentBadge}</span>
+          {!isLivePvp&&!preparing&&<p role="status" className="competition-play__status-inline">{t(`competition.${status}`,{count:countdown,amount:moneyLabel(terms?.entryFeeMinor??0,terms?.currency)})}</p>}
+        </div>
+        <div className="competition-play__header-actions">
+          {active&&!isLivePvp&&<button type="button" className="ac-btn ac-btn--secondary" style={{padding:'var(--space-1) var(--space-3)',minHeight:34,fontSize:12}} onClick={()=>{if(binding.current)connection.current?.emit('authority:forfeit',binding.current)}}>{t('competition.forfeit')}</button>}
+          <button type="button" className="ac-btn ac-btn--ghost" style={{padding:'var(--space-1) var(--space-4)',minHeight:34,fontSize:12}} onClick={onExit}>{t(active?'competition.leaveActive':'competition.backToCompetitions')}</button>
+        </div>
+      </header>
+    ) : (
+      <>
+        <header className="competition-play-header"><h2>{gameTitle}</h2>{!terminal&&<span className="competition-test-label">{t(terms?.currency==='COINS'?'competition.coinsLabel':'competition.testLabel')}</span>}</header>
+        {roundLabel&&!terminal&&<p>{roundLabel}</p>}
+      </>
+    )}
+    {!isFullscreenActive&&(terminal?<CompetitionResult instance={instance} userId={user?.id} onRetry={()=>refreshInstance.current?.()}/>:!hasSession?<div className="competition-waiting">
       <h2>{t(instance?'competition.youreIn':'competition.connecting')}</h2>
       {instance?.tournament?.cycle&&<p>{t('competition.knockout.starts',{date:new Intl.DateTimeFormat(i18n.resolvedLanguage,{timeZone:instance.tournament.cycle.timezone,weekday:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(instance.tournament.cycle.startsAt)),zone:instance.tournament.cycle.timezone})}</p>}
       {terms&&<CompetitionTerms entryMinor={terms.entryFeeMinor} prizeMinor={terms.prizes?.find(p=>p.placement===1)?.amountMinor??0} currency={terms.currency}/>}
@@ -583,41 +620,36 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       <p role="status">{t(`competition.${status==='waiting'&&instance?'waitingPlayers':status}`,{count:instance?Math.max(0,instance.participantCapacity-instance.currentParticipants):0,amount:moneyLabel(terms?.entryFeeMinor??0,terms?.currency)})}</p>
       {canCancel&&<button type="button" className="ac-btn ac-btn--secondary" onClick={()=>{if(waitingInstance.current)connection.current?.emit('competition:cancel',{instanceId:waitingInstance.current})}}>{t('competition.leaveCompetition')}</button>}
       {status==='waitingRetry'&&<button type="button" className="ac-btn ac-btn--secondary" onClick={()=>refreshInstance.current?.()}>{t('competition.retry')}</button>}
-    </div>:isLivePvp&&pvpMatch?<div
-      className="ac-game-surface"
-      style={{
-        position:'relative',
-        width:'100%',
-        aspectRatio:'16 / 9',
-        minHeight:'min(68vh, 520px)',
-        background:'#070a10',
-        borderRadius:'var(--radius-md)',
-        overflow:'hidden',
-        border:'1px solid rgba(56, 189, 248, 0.25)',
-      }}
-    >
-      <TurnBasedPvpMatch
-        match={pvpMatch}
-        state={pvpState}
-        ended={pvpEnded}
-        error={pvpError}
-        onSendMove={sendTurnMove}
-        onResign={resignTurnMatch}
-        onSync={syncTurnMatch}
-      />
-    </div>:preparing?<div className="competition-waiting">
-      <h2>{t('competition.status.full')}</h2>
-      {instance&&<CompetitionPlayerSlots joined={instance.currentParticipants} capacity={instance.participantCapacity}/>}
-      <p role="status">{t(`competition.${status}`,{count:countdown})}</p>
-    </div>:<p role="status">{t(`competition.${status}`,{count:countdown,amount:moneyLabel(terms?.entryFeeMinor??0,terms?.currency)})}</p>}
-    <canvas
-      hidden={!hasSession||terminal||preparing||isLivePvp}
-      ref={canvas}
-      width={1280}
-      height={720}
-      className="ac-game-surface"
-      aria-label={t('competition.liveCanvas',{game:gameTitle})}
-      style={{width:'100%',aspectRatio:'16 / 9',objectFit:'contain',background:(gameId==='stack-tower'||gameId==='2048-blitz'||gameId==='neon-snake'||gameId==='minesweeper-sprint'||gameId==='brick-breaker'||gameId==='blitz-chess'||gameId==='connect-4'||gameId==='checkers')?'#070a10':gameId==='cyber-hopper'?'#060913':'#080d19',display:(!hasSession||terminal||preparing||isLivePvp)?'none':'block'}}
+    </div>:<p role="status">{t(`competition.${status}`,{count:countdown,amount:moneyLabel(terms?.entryFeeMinor??0,terms?.currency)})}</p>)}
+    <div className={isFullscreenActive?'competition-play__stage':undefined} hidden={!isFullscreenActive}>
+      {isLivePvp&&pvpMatch&&(
+        <TurnBasedPvpMatch
+          match={pvpMatch}
+          state={pvpState}
+          ended={pvpEnded}
+          error={pvpError}
+          onSendMove={sendTurnMove}
+          onResign={resignTurnMatch}
+          onSync={syncTurnMatch}
+        />
+      )}
+      {isFullscreenActive&&preparing&&(
+        <div className="competition-play__overlay">
+          <div className="competition-waiting" style={{margin:0,width:'min(440px,100%)'}}>
+            <h2>{t('competition.status.full')}</h2>
+            {instance&&<CompetitionPlayerSlots joined={instance.currentParticipants} capacity={instance.participantCapacity}/>}
+            <p role="status">{t(`competition.${status}`,{count:countdown})}</p>
+          </div>
+        </div>
+      )}
+      <canvas
+        hidden={!hasSession||terminal||preparing||isLivePvp}
+        ref={canvas}
+        width={1280}
+        height={720}
+        className={isFullscreenActive?'competition-play__arcade-canvas ac-game-surface':'ac-game-surface'}
+        aria-label={t('competition.liveCanvas',{game:gameTitle})}
+        style={{background:(gameId==='stack-tower'||gameId==='2048-blitz'||gameId==='neon-snake'||gameId==='minesweeper-sprint'||gameId==='brick-breaker'||gameId==='blitz-chess'||gameId==='connect-4'||gameId==='checkers')?'#070a10':gameId==='cyber-hopper'?'#060913':'#080d19',display:(!hasSession||terminal||preparing||isLivePvp)?'none':'block'}}
       onContextMenu={gameId==='minesweeper-sprint' ? e => e.preventDefault() : undefined}
       onPointerDown={gameId==='checkers' ? e => {
         if (!active || (e.pointerType === 'mouse' && e.button !== 0)) return
@@ -712,6 +744,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       onPointerCancel={(gameId==='cyber-hopper' || gameId==='2048-blitz' || gameId==='neon-snake') ? e => { if (swipeState.current.pointerId === e.pointerId) swipeState.current.pointerId = null } : undefined}
       onLostPointerCapture={(gameId==='cyber-hopper' || gameId==='2048-blitz' || gameId==='neon-snake') ? e => { if (swipeState.current.pointerId === e.pointerId) swipeState.current.pointerId = null } : undefined}
     />
+    </div>
     {hasSession&&!terminal&&!preparing&&!isLivePvp&&<div className="competition-play-controls ac-game-surface">
       {gameId==='checkers' ? (
         <button
@@ -811,11 +844,11 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
           onPointerCancel={e=>{if(activePointers.current.delete(e.pointerId))syncBlasterControls()}}>{t(`competition.controls.${control}`)}</button>)
       )}
     </div>}
-    {active&&!isLivePvp&&<button type="button" className="ac-btn ac-btn--secondary" onClick={()=>{if(binding.current)connection.current?.emit('authority:forfeit',binding.current)}}>{t('competition.forfeit')}</button>}
-    <button type="button" className="ac-btn ac-btn--ghost" onClick={onExit}>{t(active?'competition.leaveActive':'competition.backToCompetitions')}</button>
-    {instance?.tournament&&<CompetitionBracket instance={instance} userId={user?.id}/>}
-    {template&&<CompetitionRules template={template}/>}
-    {diagnosticEnabled&&<details><summary>Staging connection diagnostics</summary>
+    {!isFullscreenActive&&active&&!isLivePvp&&<button type="button" className="ac-btn ac-btn--secondary" onClick={()=>{if(binding.current)connection.current?.emit('authority:forfeit',binding.current)}}>{t('competition.forfeit')}</button>}
+    {!isFullscreenActive&&<button type="button" className="ac-btn ac-btn--ghost" onClick={onExit}>{t(active?'competition.leaveActive':'competition.backToCompetitions')}</button>}
+    {!isFullscreenActive&&instance?.tournament&&<CompetitionBracket instance={instance} userId={user?.id}/>}
+    {!isFullscreenActive&&template&&<CompetitionRules template={template}/>}
+    {!isFullscreenActive&&diagnosticEnabled&&<details><summary>Staging connection diagnostics</summary>
       <p>Optional 24-second automated control check: alternating steering and held firing through the normal socket controls. Results remain server-owned.</p>
       <button disabled={terminal} onClick={()=>{diagnosticRequested.current=true}}>Run sustained control check</button>
       <button disabled={!active} onClick={()=>{connection.current?.disconnect();setTimeout(()=>connection.current?.connect(),500)}}>Check reconnect</button>
