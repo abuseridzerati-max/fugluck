@@ -57,6 +57,8 @@ export type MatchResolvedPayload = {
   // True when the opponent is still on the results screen and a rematch can
   // be offered. False after a disconnect resolution or if they already left.
   canRematch: boolean;
+  // Optional explanation for cancelled/aborted/voided matches.
+  reason?: string;
 };
 
 // Evidence-only — logged server-side, never affects a casual match outcome.
@@ -253,6 +255,7 @@ export interface ClientToServerEvents {
   joinQueue: (payload: JoinQueuePayload) => void;
   cancelQueue: () => void;
   "match:join": (payload: { matchId: string }) => void;
+  "match:ready": (payload: { matchId: string }) => void;
   submitScore: (payload: SubmitScorePayload) => void;
   visibilityHidden: (payload: VisibilityHiddenPayload) => void;
   inviteFriend: (payload: InviteFriendPayload) => void;

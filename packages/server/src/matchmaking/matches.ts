@@ -74,6 +74,46 @@ export async function ensureMatchesHistoryTable() {
 // submit and you lose outright.
 export const FORFEIT_GRACE_MS = 120_000;
 export const RECONNECT_GRACE_MS = 10_000;
+export const NO_SHOW_ABORT_MS = 20_000;
+export const ARCADE_WATCHDOG_MS = 10 * 60_000;
+
+let noShowAbortMsOverrideForTests: number | null = null;
+let arcadeWatchdogMsOverrideForTests: number | null = null;
+let reconnectGraceMsOverrideForTests: number | null = null;
+
+export function configureMatchTimersForTests(options: {
+  noShowAbortMs?: number | null;
+  arcadeWatchdogMs?: number | null;
+  reconnectGraceMs?: number | null;
+}): void {
+  if (process.env.NODE_ENV !== "test") throw new Error("Match timer test controls require NODE_ENV=test.");
+  if ("noShowAbortMs" in options) noShowAbortMsOverrideForTests = options.noShowAbortMs ?? null;
+  if ("arcadeWatchdogMs" in options) arcadeWatchdogMsOverrideForTests = options.arcadeWatchdogMs ?? null;
+  if ("reconnectGraceMs" in options) reconnectGraceMsOverrideForTests = options.reconnectGraceMs ?? null;
+}
+
+function effectiveNoShowAbortMs(): number {
+  return noShowAbortMsOverrideForTests ?? NO_SHOW_ABORT_MS;
+}
+
+function effectiveArcadeWatchdogMs(): number {
+  return arcadeWatchdogMsOverrideForTests ?? ARCADE_WATCHDOG_MS;
+}
+
+function effectiveReconnectGraceMs(): number {
+  return reconnectGraceMsOverrideForTests ?? RECONNECT_GRACE_MS;
+}
+
+function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  if (typeof timer === "object" && timer !== null && "unref" in timer) {
+    (timer as { unref: () => void }).unref();
+  }
+}
+
+type AbortResolutionInfo = {
+  reason: string;
+  statusReason: string;
+};
 
 type SubmittedResult = {
   score: number;
@@ -107,6 +147,10 @@ type MatchState = {
   currency: "COINS";
   stake: number;
   players: [MatchPlayer, MatchPlayer];
+  presenceGated: boolean;
+  joinedUserIds: Set<string>;
+  noShowTimer: ReturnType<typeof setTimeout> | null;
+  watchdogTimer: ReturnType<typeof setTimeout> | null;
   forfeitTimer: ReturnType<typeof setTimeout> | null;
   resolutionInFlight: boolean;
   resolutionAttempts: number;
@@ -231,8 +275,22 @@ function toSidedSubmission(player: MatchPlayer): SidedSubmission {
 function endMatch(matchId: string): MatchState | undefined {
   const match = matches.get(matchId);
   if (!match) return undefined;
-  if (match.forfeitTimer) clearTimeout(match.forfeitTimer);
-  if (match.resolutionRetryTimer) clearTimeout(match.resolutionRetryTimer);
+  if (match.noShowTimer) {
+    clearTimeout(match.noShowTimer);
+    match.noShowTimer = null;
+  }
+  if (match.watchdogTimer) {
+    clearTimeout(match.watchdogTimer);
+    match.watchdogTimer = null;
+  }
+  if (match.forfeitTimer) {
+    clearTimeout(match.forfeitTimer);
+    match.forfeitTimer = null;
+  }
+  if (match.resolutionRetryTimer) {
+    clearTimeout(match.resolutionRetryTimer);
+    match.resolutionRetryTimer = null;
+  }
 
   for (const player of match.players) {
     const timerKey = `${matchId}:${player.userId}`;
@@ -249,10 +307,122 @@ function endMatch(matchId: string): MatchState | undefined {
   return match;
 }
 
+export function clearAllActiveMatchTimers(): void {
+  for (const match of matches.values()) {
+    if (match.noShowTimer) {
+      clearTimeout(match.noShowTimer);
+      match.noShowTimer = null;
+    }
+    if (match.watchdogTimer) {
+      clearTimeout(match.watchdogTimer);
+      match.watchdogTimer = null;
+    }
+    if (match.forfeitTimer) {
+      clearTimeout(match.forfeitTimer);
+      match.forfeitTimer = null;
+    }
+    if (match.resolutionRetryTimer) {
+      clearTimeout(match.resolutionRetryTimer);
+      match.resolutionRetryTimer = null;
+    }
+  }
+  for (const timer of disconnectTimers.values()) {
+    clearTimeout(timer);
+  }
+  disconnectTimers.clear();
+  for (const window of rematchByMatchId.values()) {
+    clearTimeout(window.timer);
+  }
+}
+
+export function markMatchPlayerPresent(matchId: string, userId: string): boolean {
+  const match = matches.get(matchId);
+  if (!match) return false;
+  const player = playerForUserId(match, userId);
+  if (!player) return false;
+  match.joinedUserIds.add(userId);
+  if (match.noShowTimer && match.joinedUserIds.size >= 2) {
+    clearTimeout(match.noShowTimer);
+    match.noShowTimer = null;
+  }
+  return true;
+}
+
+// Silent presence acknowledgement (Stage 4b): marks the participant present
+// for a presence-gated queue match without re-emitting `matched` or any state.
+export function handleMatchReady(socket: MatchmakingSocket, payload: { matchId?: unknown } | null | undefined): boolean {
+  if (!payload || typeof payload.matchId !== "string" || payload.matchId.trim().length === 0) {
+    return false;
+  }
+  return markMatchPlayerPresent(payload.matchId.trim(), socket.data.userId);
+}
+
+export async function triggerNoShowAbort(matchId: string): Promise<void> {
+  const match = matches.get(matchId);
+  if (!match || !match.presenceGated || match.joinedUserIds.size >= 2 || match.resolutionInFlight) {
+    return;
+  }
+  if (match.noShowTimer) {
+    clearTimeout(match.noShowTimer);
+    match.noShowTimer = null;
+  }
+  await emitResolved(match, undefined, {
+    reason: "Match cancelled — opponent failed to join in time. Your stake has been refunded.",
+    statusReason: "Aborted: player failed to join in time",
+  });
+}
+
+export async function triggerWatchdogAbort(matchId: string): Promise<void> {
+  const match = matches.get(matchId);
+  if (!match || match.resolutionInFlight) return;
+  if (turnBasedPvpRuntime.isSupported(match.gameId)) return;
+  if (match.players[0].result || match.players[1].result) return;
+  if (match.watchdogTimer) {
+    clearTimeout(match.watchdogTimer);
+    match.watchdogTimer = null;
+  }
+  await emitResolved(match, undefined, {
+    reason: "Match cancelled — no score was recorded in time. Your stake has been refunded.",
+    statusReason: "Aborted: arcade match watchdog timeout (no scores submitted)",
+  });
+}
+
+export function getMatchDebugStateForTests(matchId: string): {
+  inMatches: boolean;
+  socketBindings: number;
+  inFlight: boolean;
+  hasNoShowTimer: boolean;
+  hasWatchdogTimer: boolean;
+  joinedCount: number;
+  presenceGated: boolean;
+} {
+  if (process.env.NODE_ENV !== "test") throw new Error("Match debug test controls require NODE_ENV=test.");
+  const match = matches.get(matchId);
+  let socketBindings = 0;
+  for (const boundMatchId of socketToMatch.values()) {
+    if (boundMatchId === matchId) socketBindings++;
+  }
+  return {
+    inMatches: Boolean(match),
+    socketBindings,
+    inFlight: match
+      ? inFlightMatchUsers.has(match.players[0].userId) || inFlightMatchUsers.has(match.players[1].userId)
+      : false,
+    hasNoShowTimer: Boolean(match?.noShowTimer),
+    hasWatchdogTimer: Boolean(match?.watchdogTimer),
+    joinedCount: match ? match.joinedUserIds.size : 0,
+    presenceGated: Boolean(match?.presenceGated),
+  };
+}
+
 // Emits a personalized matchResolved to each still-connected player, built
 // from whatever `result` is currently on each MatchPlayer — works unchanged
-// for a normal both-submitted resolution, forfeit resolution, or disconnect resolution.
-async function emitResolved(match: MatchState, disconnectedPlayer?: MatchPlayer): Promise<void> {
+// for normal, forfeit, disconnect, and abort/watchdog resolutions.
+async function emitResolved(
+  match: MatchState,
+  disconnectedPlayer?: MatchPlayer,
+  abortInfo?: AbortResolutionInfo,
+): Promise<void> {
   if (match.resolutionInFlight) return;
   match.resolutionInFlight = true;
   match.resolutionAttempts++;
@@ -261,7 +431,9 @@ async function emitResolved(match: MatchState, disconnectedPlayer?: MatchPlayer)
   const r2 = toPlayerResult(p2, disconnectedPlayer);
 
   let outcome;
-  if (disconnectedPlayer) {
+  if (abortInfo) {
+    outcome = { a: "void" as const, b: "void" as const };
+  } else if (disconnectedPlayer) {
     const isP1Disconnected = p1.userId === disconnectedPlayer.userId;
     const sidedOutcome = determineDisconnectOutcome(toSidedSubmission(isP1Disconnected ? p2 : p1));
     outcome = isP1Disconnected ? sidedOutcome : { a: sidedOutcome.b, b: sidedOutcome.a };
@@ -273,7 +445,9 @@ async function emitResolved(match: MatchState, disconnectedPlayer?: MatchPlayer)
   const loserId = outcome.a === "win" ? p2.userId : outcome.b === "win" ? p1.userId : null;
 
   let finalStatus = "COMPLETED";
-  if (disconnectedPlayer) {
+  if (abortInfo) {
+    finalStatus = "ABORTED";
+  } else if (disconnectedPlayer) {
     finalStatus = "DISCONNECTED";
   } else if (!p1.result || !p2.result) {
     finalStatus = "FORFEITED";
@@ -282,6 +456,12 @@ async function emitResolved(match: MatchState, disconnectedPlayer?: MatchPlayer)
   } else if (outcome.a === "void") {
     finalStatus = "VOIDED";
   }
+
+  const statusReason = abortInfo
+    ? abortInfo.statusReason
+    : winnerId
+      ? `Winner: ${winnerId}`
+      : `Outcome: ${finalStatus}`;
 
   try {
     if (terminalResolutionFailureInjectorForTests) {
@@ -335,7 +515,7 @@ async function emitResolved(match: MatchState, disconnectedPlayer?: MatchPlayer)
           scoreP1: p1.result?.score ?? 0,
           scoreP2: p2.result?.score ?? 0,
           status: finalStatus,
-          statusReason: winnerId ? `Winner: ${winnerId}` : `Outcome: ${finalStatus}`,
+          statusReason,
           endedAt: new Date(),
         })
         .where(eq(matchesHistory.id, match.id));
@@ -360,16 +540,30 @@ async function emitResolved(match: MatchState, disconnectedPlayer?: MatchPlayer)
       p2.socket.emit("balanceUpdate", { balances: balances.p2Balances });
     }
     const canRematch = Boolean(
-      !disconnectedPlayer && match.currency === "COINS" && p1.socket.connected && p2.socket.connected,
+      !abortInfo && !disconnectedPlayer && match.currency === "COINS" && p1.socket.connected && p2.socket.connected,
     );
     if (canRematch) {
       openRematchWindow(match);
     }
     if (p1.socket.connected) {
-      p1.socket.emit("matchResolved", { matchId: match.id, outcome: outcome.a, you: r1, opponent: r2, canRematch });
+      p1.socket.emit("matchResolved", {
+        matchId: match.id,
+        outcome: outcome.a,
+        you: r1,
+        opponent: r2,
+        canRematch,
+        ...(abortInfo ? { reason: abortInfo.reason } : {}),
+      });
     }
     if (p2.socket.connected) {
-      p2.socket.emit("matchResolved", { matchId: match.id, outcome: outcome.b, you: r2, opponent: r1, canRematch });
+      p2.socket.emit("matchResolved", {
+        matchId: match.id,
+        outcome: outcome.b,
+        you: r2,
+        opponent: r1,
+        canRematch,
+        ...(abortInfo ? { reason: abortInfo.reason } : {}),
+      });
     }
   } catch (err) {
     match.resolutionInFlight = false;
@@ -392,8 +586,9 @@ async function emitResolved(match: MatchState, disconnectedPlayer?: MatchPlayer)
       if (match.resolutionRetryTimer) clearTimeout(match.resolutionRetryTimer);
       match.resolutionRetryTimer = setTimeout(() => {
         match.resolutionRetryTimer = null;
-        void emitResolved(match, disconnectedPlayer);
+        void emitResolved(match, disconnectedPlayer, abortInfo);
       }, delayMs);
+      unrefTimer(match.resolutionRetryTimer);
     }
   }
 }
@@ -421,6 +616,7 @@ async function createMatchInternal(
   seed: number,
   requestedMatchId?: string,
   mode: LiveMatchMode = "PvP",
+  options?: { presenceGated?: boolean },
 ): Promise<CreateMatchOutcome> {
   if (a.currency !== "COINS" || b.currency !== "COINS" || a.currency !== b.currency || a.stake !== b.stake) {
     a.socket.emit("queueError", { message: "Only matching casual Coins settings are supported." });
@@ -444,6 +640,15 @@ async function createMatchInternal(
   const isGuestMatch = Boolean(a.socket.data.isGuest || b.socket.data.isGuest);
   const currency = isGuestMatch ? "COINS" : (a.currency ?? "COINS");
   const stake = isGuestMatch ? 0 : (a.stake ?? 0);
+  const presenceGated = Boolean(options?.presenceGated);
+  const joinedUserIds = new Set<string>();
+  if (presenceGated) {
+    // Rolling-deploy compatibility: clients that did not advertise `readyAck: true`
+    // in the handshake are pre-marked present so stale tabs and older tests are
+    // never aborted by the no-show timer.
+    if (a.socket.data.readyAck !== true) joinedUserIds.add(a.userId);
+    if (b.socket.data.readyAck !== true) joinedUserIds.add(b.userId);
+  }
 
   logger.info(
     `[matchmaking] DIAGNOSTIC createMatch: gameId=${gameId} seed=${seed} a=${a.username} b=${b.username} guestMatch=${isGuestMatch} currency=${currency} stake=${stake} mode=${mode}`,
@@ -463,6 +668,10 @@ async function createMatchInternal(
       { socket: a.socket, userId: a.userId, username: a.username, result: null },
       { socket: b.socket, userId: b.userId, username: b.username, result: null },
     ],
+    presenceGated,
+    joinedUserIds,
+    noShowTimer: null,
+    watchdogTimer: null,
     forfeitTimer: null,
     resolutionInFlight: false,
     resolutionAttempts: 0,
@@ -511,7 +720,8 @@ async function createMatchInternal(
     a.socket.emit("matched", { matchId, gameId, seed, opponentUsername: b.username });
     b.socket.emit("matched", { matchId, gameId, seed, opponentUsername: a.username });
 
-    if (turnBasedPvpRuntime.isSupported(gameId)) {
+    const isTurnBased = turnBasedPvpRuntime.isSupported(gameId);
+    if (isTurnBased) {
       turnBasedPvpRuntime.startSession({
         matchId,
         gameId,
@@ -520,6 +730,24 @@ async function createMatchInternal(
         p2: { userId: b.userId, username: b.username, socket: b.socket },
         onComplete: (winnerSeat, reason) => resolveTurnBasedMatch(matchId, winnerSeat, reason),
       });
+    }
+
+    if (presenceGated && match.joinedUserIds.size < 2) {
+      const noShowMs = effectiveNoShowAbortMs();
+      match.noShowTimer = setTimeout(() => {
+        match.noShowTimer = null;
+        void triggerNoShowAbort(matchId);
+      }, noShowMs);
+      unrefTimer(match.noShowTimer);
+    }
+
+    if (!isTurnBased) {
+      const watchdogMs = effectiveArcadeWatchdogMs();
+      match.watchdogTimer = setTimeout(() => {
+        match.watchdogTimer = null;
+        void triggerWatchdogAbort(matchId);
+      }, watchdogMs);
+      unrefTimer(match.watchdogTimer);
     }
 
     return { matchId };
@@ -571,7 +799,7 @@ export async function createMatchForQueue(
   requestedMatchId?: string,
   mode: LiveMatchMode = "PvP",
 ): Promise<CreateMatchOutcome> {
-  return createMatchInternal(gameId, a, b, seed, requestedMatchId, mode);
+  return createMatchInternal(gameId, a, b, seed, requestedMatchId, mode, { presenceGated: true });
 }
 
 export async function createMatch(
@@ -582,7 +810,7 @@ export async function createMatch(
   requestedMatchId?: string,
   mode: LiveMatchMode = "PvP",
 ): Promise<string | null> {
-  const result = await createMatchInternal(gameId, a, b, seed, requestedMatchId, mode);
+  const result = await createMatchInternal(gameId, a, b, seed, requestedMatchId, mode, { presenceGated: false });
   return result.matchId;
 }
 
@@ -628,6 +856,11 @@ export async function submitScore(socket: MatchmakingSocket, payload: SubmitScor
     score: payload.score,
     reason: payload.reason,
   };
+  markMatchPlayerPresent(matchId, player.userId);
+  if (match.watchdogTimer) {
+    clearTimeout(match.watchdogTimer);
+    match.watchdogTimer = null;
+  }
 
   const opponent = otherPlayer(match, socket);
   if (opponent.result) {
@@ -642,12 +875,20 @@ export async function submitScore(socket: MatchmakingSocket, payload: SubmitScor
 }
 
 async function executeDisconnectForfeit(match: MatchState, disconnected: MatchPlayer): Promise<void> {
+  if (match.presenceGated && !match.joinedUserIds.has(disconnected.userId)) {
+    await emitResolved(match, undefined, {
+      reason: "Match cancelled — opponent disconnected before joining. Your stake has been refunded.",
+      statusReason: "Aborted: unready player disconnected before joining",
+    });
+    return;
+  }
   await emitResolved(match, disconnected);
 }
 
 // Handles socket disconnect with a 10s grace period (RECONNECT_GRACE_MS).
 // If reconnected before grace period expires, match state resumes seamlessly.
-export async function handleDisconnect(socket: MatchmakingSocket, graceMs: number = RECONNECT_GRACE_MS): Promise<void> {
+export async function handleDisconnect(socket: MatchmakingSocket, graceMs?: number): Promise<void> {
+  const effectiveGraceMs = graceMs ?? effectiveReconnectGraceMs();
   removeFromQueue(socket);
   cancelRematchForSocket(socket, "Opponent left.");
 
@@ -665,7 +906,7 @@ export async function handleDisconnect(socket: MatchmakingSocket, graceMs: numbe
   const timerKey = `${matchId}:${disconnected.userId}`;
   if (disconnectTimers.has(timerKey)) return;
 
-  if (graceMs <= 0) {
+  if (effectiveGraceMs <= 0) {
     await executeDisconnectForfeit(match, disconnected);
     return;
   }
@@ -673,7 +914,8 @@ export async function handleDisconnect(socket: MatchmakingSocket, graceMs: numbe
   const timer = setTimeout(() => {
     disconnectTimers.delete(timerKey);
     void executeDisconnectForfeit(match, disconnected);
-  }, graceMs);
+  }, effectiveGraceMs);
+  unrefTimer(timer);
 
   disconnectTimers.set(timerKey, timer);
 }
@@ -770,6 +1012,7 @@ export function handleMatchJoin(socket: MatchmakingSocket, payload: { matchId?: 
     player.socket = socket;
   }
   socketToMatch.set(socket, matchId);
+  markMatchPlayerPresent(matchId, player.userId);
 
   const opponent = match.players[0].userId === player.userId ? match.players[1] : match.players[0];
   if (socket.connected) {

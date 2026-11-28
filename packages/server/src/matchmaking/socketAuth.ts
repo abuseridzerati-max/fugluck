@@ -15,6 +15,7 @@ export type MatchmakingSocketData = {
   username: string;
   isGuest?: boolean;
   isEmailVerified?: boolean;
+  readyAck?: boolean;
   sessionPayload?: SessionTokenPayload;
 };
 
@@ -51,7 +52,8 @@ function extractSessionToken(socket: MatchmakingSocket): string | null {
 // Allows unauthenticated guests with ephemeral IDs for Free-Play instant matches.
 export async function socketAuthMiddleware(socket: MatchmakingSocket, next: (err?: Error) => void): Promise<void> {
   try {
-  const auth = socket.handshake.auth as { socketTicket?: unknown } | undefined;
+  const auth = socket.handshake.auth as { socketTicket?: unknown; readyAck?: unknown } | undefined;
+  const readyAck = auth?.readyAck === true;
   const hasTicket = Boolean(auth && Object.prototype.hasOwnProperty.call(auth, 'socketTicket'));
   const token = extractSessionToken(socket);
   const payload = hasTicket ? verifySocketTicket(auth?.socketTicket) : token ? verifySessionToken(token) : null;
@@ -72,6 +74,7 @@ export async function socketAuthMiddleware(socket: MatchmakingSocket, next: (err
     socket.data.username = `Guest_${socket.data.userId.slice(6,10)}`;
     socket.data.isGuest = true;
     socket.data.isEmailVerified = false;
+    socket.data.readyAck = readyAck;
     next();
     return;
   }
@@ -91,6 +94,7 @@ export async function socketAuthMiddleware(socket: MatchmakingSocket, next: (err
   socket.data.username = user.username;
   socket.data.isGuest = false;
   socket.data.isEmailVerified = user.isEmailVerified ?? false;
+  socket.data.readyAck = readyAck;
   socket.data.sessionPayload = payload;
   next();
   } catch {

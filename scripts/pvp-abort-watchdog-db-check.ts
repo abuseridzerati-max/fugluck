@@ -1,0 +1,654 @@
+// Local PostgreSQL integration verification for Stage 4b no-show abort, disconnect precedence,
+// arcade stuck-match watchdog, presence ack, capability exemption, and settlement races:
+// T8  (no-show abort -> ABORTED / VOIDED, 1 settlement, 2 stake_refund rows, balances restored, void + reason),
+// T8b (concurrent/duplicate abort triggers -> still 1 settlement & 1 refund per player),
+// T15 (unready player disconnect past grace -> ABORTED + refund; control: ready player disconnect -> forfeit win),
+// T16 (both present before timer -> no abort, timer cleared; late callback after both joined -> no-op),
+// T23 (legacy socket without readyAck is exempt from no-show abort),
+// T24 (after abort, both users can joinQueue immediately; matches/socketToMatch/inFlight/timers clean),
+// T25 (abort racing concurrent submitScore in both orders -> 1 settlement, Coins strictly conserved),
+// T26 (abort racing disconnect forfeit in both orders -> 1 settlement, Coins strictly conserved),
+// T27 (arcade watchdog: nobody submits -> ABORTED/VOIDED + refund; 1st submit cancels; turn-based has no watchdog; race with 1st submit),
+// T28 (match:ready does NOT re-emit matched; match:join counts as presence),
+// T30 (unref'd timers allow prompt exit without hanging).
+// Runs ONLY through guarded scripts/run-regression.mjs against loopback *_test PostgreSQL.
+import "./require-disposable-test-database.ts";
+
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { eq } from "drizzle-orm";
+import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
+import { db, pool } from "../packages/server/src/db/client.ts";
+import { ledgerEntries, matchesHistory, matchSettlements, users } from "../packages/server/src/db/schema.ts";
+import { signSessionToken } from "../packages/server/src/auth/jwt.ts";
+import { hashPassword } from "../packages/server/src/auth/password.ts";
+import { attachMatchmaking, waitForMatchmakingStartup } from "../packages/server/src/matchmaking/index.ts";
+import * as matchesMod from "../packages/server/src/matchmaking/matches.ts";
+import * as queueMod from "../packages/server/src/matchmaking/queue.ts";
+import { getBalances } from "../packages/server/src/wallet/ledger.ts";
+
+let passed = 0;
+let failed = 0;
+
+function check(label: string, ok: boolean, detail?: string): void {
+  if (ok) {
+    passed++;
+    console.log(`  PASS  ${label}`);
+  } else {
+    failed++;
+    console.log(`  FAIL  ${label}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 4_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) {
+    await sleep(20);
+  }
+  return predicate();
+}
+
+type TrackedClient = {
+  userId: string;
+  username: string;
+  socket: ClientSocket;
+  matched: Array<{ matchId: string; gameId: string; seed: number; opponentUsername: string }>;
+  resolved: Array<{ matchId: string; outcome: string; canRematch: boolean; reason?: string }>;
+  queueErrors: Array<{ message: string }>;
+};
+
+async function main() {
+  const mod = matchesMod as Record<string, unknown>;
+  const configureTimers = mod.configureMatchTimersForTests as
+    | ((opts: { noShowAbortMs?: number | null; arcadeWatchdogMs?: number | null; reconnectGraceMs?: number | null }) => void)
+    | undefined;
+  const triggerNoShowAbort = mod.triggerNoShowAbort as ((matchId: string) => Promise<void>) | undefined;
+  const triggerWatchdogAbort = mod.triggerWatchdogAbort as ((matchId: string) => Promise<void>) | undefined;
+  const getMatchDebugState = mod.getMatchDebugStateForTests as
+    | ((matchId: string) => {
+        inMatches: boolean;
+        socketBindings: number;
+        inFlight: boolean;
+        hasNoShowTimer: boolean;
+        hasWatchdogTimer: boolean;
+      })
+    | undefined;
+
+  const runPrefix = `pvp4_${randomUUID().slice(0, 8)}`;
+  const passwordHash = await hashPassword("Stage4CheckPassword1!");
+  const clients: TrackedClient[] = [];
+  let userSeq = 0;
+
+  async function createUser(suffix: string, coins: number): Promise<{ userId: string; username: string; token: string }> {
+    userSeq++;
+    const userId = `${runPrefix}_${suffix}`;
+    const username = `p4_${runPrefix.slice(-5)}_${userSeq}`;
+    await db
+      .insert(users)
+      .values({
+        id: userId,
+        username,
+        email: `${userId}@test.local`,
+        passwordHash,
+        isEmailVerified: true,
+        status: "active",
+      })
+      .onConflictDoNothing();
+    if (coins > 0) {
+      await db
+        .insert(ledgerEntries)
+        .values({
+          id: randomUUID(),
+          userId,
+          currency: "COINS",
+          amount: coins,
+          reason: `test_seed:${userId}`,
+        })
+        .onConflictDoNothing();
+    }
+    const token = signSessionToken({ sub: userId, sessionPurpose: "user" }, passwordHash);
+    return { userId, username, token };
+  }
+
+  const httpServer = createServer();
+  const ioServer = attachMatchmaking(httpServer);
+  await waitForMatchmakingStartup();
+  await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+  const port = (httpServer.address() as { port: number }).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  async function connectUser(
+    user: { userId: string; username: string; token: string },
+    opts: { readyAck?: boolean } = {},
+  ): Promise<TrackedClient> {
+    const auth: Record<string, unknown> = { token: user.token };
+    if (opts.readyAck !== undefined) auth.readyAck = opts.readyAck;
+    const socket = ioClient(baseUrl, {
+      transports: ["websocket"],
+      reconnection: false,
+      auth,
+      extraHeaders: { origin: "http://127.0.0.1:5173" },
+    });
+    const tracked: TrackedClient = {
+      userId: user.userId,
+      username: user.username,
+      socket,
+      matched: [],
+      resolved: [],
+      queueErrors: [],
+    };
+    socket.on("matched", (p) => tracked.matched.push(p));
+    socket.on("matchResolved", (p) => tracked.resolved.push(p));
+    socket.on("queueError", (p) => tracked.queueErrors.push(p));
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`Socket connect timeout for ${user.userId}`)), 5_000);
+      socket.once("connect", () => {
+        clearTimeout(t);
+        resolve();
+      });
+      socket.once("connect_error", (err) => {
+        clearTimeout(t);
+        reject(err);
+      });
+    });
+    clients.push(tracked);
+    return tracked;
+  }
+
+  async function pairViaQueue(
+    c1: TrackedClient,
+    c2: TrackedClient,
+    gameId: string,
+    stake: number,
+  ): Promise<string> {
+    const m1Before = c1.matched.length;
+    const m2Before = c2.matched.length;
+    c1.socket.emit("joinQueue", { gameId, currency: "COINS", stake });
+    await waitUntil(() => queueMod.getPublicQueueState().some((e) => e.userId === c1.userId));
+    c2.socket.emit("joinQueue", { gameId, currency: "COINS", stake });
+    const ok = await waitUntil(() => c1.matched.length > m1Before && c2.matched.length > m2Before);
+    return ok ? c1.matched[c1.matched.length - 1].matchId : "";
+  }
+
+  try {
+    // -----------------------------------------------------------------------
+    // T8 & T24: No-show abort + refund + immediate lockout cleanup
+    // -----------------------------------------------------------------------
+    console.log("\nT8 & T24: No-show abort, refund, void messaging, and immediate re-queue cleanup");
+    {
+      configureTimers?.({ noShowAbortMs: 180, arcadeWatchdogMs: null, reconnectGraceMs: null });
+      const u1 = await createUser("t8a", 100);
+      const u2 = await createUser("t8b", 100);
+      const c1 = await connectUser(u1, { readyAck: true });
+      const c2 = await connectUser(u2, { readyAck: true });
+
+      const matchId = await pairViaQueue(c1, c2, "space-blaster", 25);
+      // Only c1 sends match:ready; c2 never becomes present
+      (c1.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:ready", { matchId });
+
+      const aborted = await waitUntil(() => c1.resolved.length === 1 && c2.resolved.length === 1, 1_500);
+      const row = matchId
+        ? await db.query.matchesHistory.findFirst({ where: eq(matchesHistory.id, matchId) })
+        : undefined;
+      const settlements = matchId
+        ? await db.select().from(matchSettlements).where(eq(matchSettlements.matchId, matchId))
+        : [];
+      const refundRows = matchId
+        ? await db.select().from(ledgerEntries).where(eq(ledgerEntries.reason, `stake_refund:${matchId}`))
+        : [];
+      const b1 = await getBalances(u1.userId);
+      const b2 = await getBalances(u2.userId);
+
+      check(
+        "T8a: ack-capable no-show triggers ABORTED/VOIDED with 1 settlement and 2 stake_refund rows",
+        aborted &&
+          row?.status === "ABORTED" &&
+          settlements.length === 1 &&
+          settlements[0].status === "VOIDED" &&
+          refundRows.length === 2,
+        `aborted=${aborted} status=${row?.status} settlements=${settlements.length} refunds=${refundRows.length}`,
+      );
+      check(
+        "T8b-msg: both players receive matchResolved outcome=void, canRematch=false, non-empty reason, and full balance restored",
+        aborted &&
+          c1.resolved[0]?.outcome === "void" &&
+          c2.resolved[0]?.outcome === "void" &&
+          c1.resolved[0]?.canRematch === false &&
+          typeof c1.resolved[0]?.reason === "string" &&
+          c1.resolved[0].reason.length > 0 &&
+          b1.coins === 100 &&
+          b2.coins === 100,
+        `r1=${JSON.stringify(c1.resolved[0])} b1=${b1.coins} b2=${b2.coins}`,
+      );
+
+      // T8b: calling triggerNoShowAbort concurrently / twice after abort leaves exactly 1 settlement & balance=100
+      if (triggerNoShowAbort && matchId) {
+        await Promise.all([triggerNoShowAbort(matchId), triggerNoShowAbort(matchId)]);
+      }
+      const settlementsAfter = matchId
+        ? await db.select().from(matchSettlements).where(eq(matchSettlements.matchId, matchId))
+        : [];
+      const b1After = await getBalances(u1.userId);
+      const b2After = await getBalances(u2.userId);
+      check(
+        "T8b: duplicate/concurrent abort triggers never double-refund",
+        Boolean(triggerNoShowAbort) && settlementsAfter.length === 1 && b1After.coins === 100 && b2After.coins === 100,
+        `settlements=${settlementsAfter.length} b1=${b1After.coins} b2=${b2After.coins}`,
+      );
+
+      // T24: after abort, both users can joinQueue immediately and all in-memory structures are clean
+      const debug = getMatchDebugState ? getMatchDebugState(matchId) : null;
+      const err1Before = c1.queueErrors.length;
+      const err2Before = c2.queueErrors.length;
+      c1.socket.emit("joinQueue", { gameId: "cyber-hopper", currency: "COINS", stake: 10 });
+      const c1Requeued = await waitUntil(() => queueMod.getPublicQueueState().some((e) => e.userId === u1.userId), 1_000);
+      c2.socket.emit("joinQueue", { gameId: "cyber-hopper", currency: "COINS", stake: 10 });
+      const pairedAgain = await waitUntil(() => c1.matched.length === 2 && c2.matched.length === 2, 1_500);
+      // Mark both present & clean up the second match
+      if (pairedAgain) {
+        const secondId = c1.matched[1].matchId;
+        (c1.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:ready", { matchId: secondId });
+        (c2.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:ready", { matchId: secondId });
+        c1.socket.emit("submitScore", { matchId: secondId, score: 10, reason: "done" });
+        c2.socket.emit("submitScore", { matchId: secondId, score: 5, reason: "done" });
+        await waitUntil(() => c1.resolved.length === 2, 1_500);
+      }
+
+      check(
+        "T24: after abort, matches/socketToMatch/inFlight/timers are clean and both users can immediately re-queue & pair",
+        Boolean(debug) &&
+          !debug!.inMatches &&
+          debug!.socketBindings === 0 &&
+          !debug!.inFlight &&
+          !debug!.hasNoShowTimer &&
+          !debug!.hasWatchdogTimer &&
+          c1Requeued &&
+          pairedAgain &&
+          c1.queueErrors.length === err1Before &&
+          c2.queueErrors.length === err2Before,
+        `debug=${JSON.stringify(debug)} requeued=${c1Requeued} pairedAgain=${pairedAgain}`,
+      );
+    }
+
+    // -----------------------------------------------------------------------
+    // T15: Unready player disconnect past grace -> ABORT + refund; Control: ready disconnect -> forfeit win
+    // -----------------------------------------------------------------------
+    console.log("\nT15: Disconnect precedence (unready -> abort/refund; both ready -> forfeit win)");
+    {
+      configureTimers?.({ noShowAbortMs: 2_000, arcadeWatchdogMs: null, reconnectGraceMs: 120 });
+      const u1 = await createUser("t15a", 100);
+      const u2 = await createUser("t15b", 100);
+      const c1 = await connectUser(u1, { readyAck: true });
+      const c2 = await connectUser(u2, { readyAck: true });
+
+      const matchId = await pairViaQueue(c1, c2, "space-blaster", 20);
+      (c1.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:ready", { matchId });
+      await sleep(30);
+      // c2 NEVER sends match:ready and disconnects; should abort in ~120ms (NOT wait 2000ms, NOT forfeit win)
+      const startedDc = Date.now();
+      c2.socket.disconnect();
+      const gotAbort = await waitUntil(() => c1.resolved.length === 1, 1_000);
+      const elapsedMs = Date.now() - startedDc;
+      const row = await db.query.matchesHistory.findFirst({ where: eq(matchesHistory.id, matchId) });
+      const b1 = await getBalances(u1.userId);
+      const b2 = await getBalances(u2.userId);
+
+      check(
+        "T15a: unready player disconnect past grace aborts & refunds immediately (not forfeit win, not waiting for 20s)",
+        gotAbort &&
+          elapsedMs < 1_500 &&
+          c1.resolved[0]?.outcome === "void" &&
+          row?.status === "ABORTED" &&
+          b1.coins === 100 &&
+          b2.coins === 100,
+        `gotAbort=${gotAbort} elapsedMs=${elapsedMs} outcome=${c1.resolved[0]?.outcome} status=${row?.status} b1=${b1.coins} b2=${b2.coins}`,
+      );
+
+      // Control: BOTH players send match:ready, THEN c4 disconnects -> c3 wins by forfeit!
+      const u3 = await createUser("t15c", 100);
+      const u4 = await createUser("t15d", 100);
+      const c3 = await connectUser(u3, { readyAck: true });
+      const c4 = await connectUser(u4, { readyAck: true });
+
+      const controlId = await pairViaQueue(c3, c4, "space-blaster", 20);
+      (c3.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:ready", { matchId: controlId });
+      (c4.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:ready", { matchId: controlId });
+      await sleep(40);
+      c4.socket.disconnect();
+      const gotForfeit = await waitUntil(() => c3.resolved.length === 1, 1_000);
+      const b3 = await getBalances(u3.userId);
+      const b4 = await getBalances(u4.userId);
+
+      check(
+        "T15b (control): after both are present, disconnect still awards survivor forfeit win (+stake)",
+        gotForfeit && c3.resolved[0]?.outcome === "win" && b3.coins === 120 && b4.coins === 80,
+        `gotForfeit=${gotForfeit} outcome=${c3.resolved[0]?.outcome} b3=${b3.coins} b4=${b4.coins}`,
+      );
+    }
+
+    // -----------------------------------------------------------------------
+    // T16 & T28: Both join before timer -> no abort, timer cleared; match:ready no loop; match:join counts as presence
+    // -----------------------------------------------------------------------
+    console.log("\nT16 & T28: Presence cancels no-show timer, match:ready causes no loop, match:join counts as presence");
+    {
+      configureTimers?.({ noShowAbortMs: 220, arcadeWatchdogMs: null, reconnectGraceMs: null });
+      const u1 = await createUser("t16a", 100);
+      const u2 = await createUser("t16b", 100);
+      const c1 = await connectUser(u1, { readyAck: true });
+      const c2 = await connectUser(u2, { readyAck: true });
+
+      const matchId = await pairViaQueue(c1, c2, "space-blaster", 15);
+      const c1MatchedCountBeforeReady = c1.matched.length;
+      // c1 confirms via match:ready (silent — must NOT re-emit matched), c2 confirms via match:join
+      (c1.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:ready", { matchId });
+      (c2.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:join", { matchId });
+      await sleep(320); // well past 220ms noShowAbortMs
+
+      const debug = getMatchDebugState ? getMatchDebugState(matchId) : null;
+      // Also invoke triggerNoShowAbort explicitly to verify late callback is a no-op
+      if (triggerNoShowAbort) await triggerNoShowAbort(matchId);
+
+      check(
+        "T16: both present before deadline clears timer; match stays ACTIVE past deadline and late abort callback is no-op",
+        Boolean(debug) &&
+          debug!.inMatches &&
+          !debug!.hasNoShowTimer &&
+          c1.resolved.length === 0 &&
+          c2.resolved.length === 0,
+        `debug=${JSON.stringify(debug)} resolved=${c1.resolved.length}/${c2.resolved.length}`,
+      );
+      check(
+        "T28: match:ready does NOT re-emit matched (no loop) and match:join counted as presence",
+        c1.matched.length === c1MatchedCountBeforeReady && c2.matched.length === 2,
+        `c1Matched=${c1.matched.length} c2Matched=${c2.matched.length}`,
+      );
+
+      // Finish cleanly
+      c1.socket.emit("submitScore", { matchId, score: 50, reason: "done" });
+      c2.socket.emit("submitScore", { matchId, score: 40, reason: "done" });
+      await waitUntil(() => c1.resolved.length === 1, 1_500);
+    }
+
+    // -----------------------------------------------------------------------
+    // T23: Legacy socket without readyAck is exempt from no-show abort
+    // -----------------------------------------------------------------------
+    console.log("\nT23: Socket without readyAck flag is exempt from no-show abort");
+    {
+      configureTimers?.({ noShowAbortMs: 150, arcadeWatchdogMs: null, reconnectGraceMs: null });
+      const u1 = await createUser("t23a", 100);
+      const u2 = await createUser("t23b", 100);
+      const c1 = await connectUser(u1); // NO readyAck flag
+      const c2 = await connectUser(u2); // NO readyAck flag
+
+      const matchId = await pairViaQueue(c1, c2, "space-blaster", 10);
+      // Neither ever sends match:ready or match:join
+      await sleep(260);
+      const debug = getMatchDebugState ? getMatchDebugState(matchId) : null;
+      check(
+        "T23: legacy sockets without readyAck are never aborted by no-show rule",
+        Boolean(debug) && debug!.inMatches && !debug!.hasNoShowTimer && c1.resolved.length === 0,
+        `debug=${JSON.stringify(debug)} resolved=${c1.resolved.length}`,
+      );
+      c1.socket.emit("submitScore", { matchId, score: 10, reason: "done" });
+      c2.socket.emit("submitScore", { matchId, score: 20, reason: "done" });
+      await waitUntil(() => c1.resolved.length === 1, 1_500);
+    }
+
+    // -----------------------------------------------------------------------
+    // T25: Abort racing concurrent submitScore (both orders) -> 1 settlement, Coins conserved
+    // -----------------------------------------------------------------------
+    console.log("\nT25: Abort racing concurrent submitScore (both orders)");
+    {
+      configureTimers?.({ noShowAbortMs: 5_000, arcadeWatchdogMs: null, reconnectGraceMs: null });
+      for (const order of ["abort-first", "submit-first"] as const) {
+        const u1 = await createUser(`t25_${order}_a`, 100);
+        const u2 = await createUser(`t25_${order}_b`, 100);
+        const c1 = await connectUser(u1, { readyAck: true });
+        const c2 = await connectUser(u2, { readyAck: true });
+
+        const matchId = await pairViaQueue(c1, c2, "space-blaster", 30);
+        // Only u1 ready so triggerNoShowAbort is eligible to race
+        (c1.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:ready", { matchId });
+        await sleep(20);
+        // u1 submits first score so u2's submitScore will immediately trigger emitResolved
+        c1.socket.emit("submitScore", { matchId, score: 90, reason: "done" });
+        await sleep(30);
+
+        if (order === "abort-first") {
+          const pAbort = triggerNoShowAbort ? triggerNoShowAbort(matchId) : Promise.resolve();
+          c2.socket.emit("submitScore", { matchId, score: 10, reason: "done" });
+          await pAbort;
+        } else {
+          c2.socket.emit("submitScore", { matchId, score: 10, reason: "done" });
+          if (triggerNoShowAbort) await triggerNoShowAbort(matchId);
+        }
+
+        const done = await waitUntil(() => c1.resolved.length === 1, 2_000);
+        await sleep(80);
+        const settlements = await db.select().from(matchSettlements).where(eq(matchSettlements.matchId, matchId));
+        const b1 = await getBalances(u1.userId);
+        const b2 = await getBalances(u2.userId);
+        const totalCoins = b1.coins + b2.coins;
+
+        check(
+          `T25 (${order}): exactly 1 settlement and Coins strictly conserved (total=200)`,
+          Boolean(triggerNoShowAbort) && done && settlements.length === 1 && totalCoins === 200,
+          `done=${done} settlements=${settlements.length} status=${settlements[0]?.status} total=${totalCoins}`,
+        );
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // T26: Abort racing disconnect forfeit (both orders) -> 1 settlement, Coins conserved
+    // -----------------------------------------------------------------------
+    console.log("\nT26: Abort racing disconnect forfeit (both orders)");
+    {
+      configureTimers?.({ noShowAbortMs: 5_000, arcadeWatchdogMs: null, reconnectGraceMs: 10 });
+      for (const order of ["abort-first", "disconnect-first"] as const) {
+        const u1 = await createUser(`t26_${order}_a`, 100);
+        const u2 = await createUser(`t26_${order}_b`, 100);
+        const c1 = await connectUser(u1, { readyAck: true });
+        const c2 = await connectUser(u2, { readyAck: true });
+
+        const matchId = await pairViaQueue(c1, c2, "space-blaster", 30);
+        (c1.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:ready", { matchId });
+        await sleep(20);
+
+        if (order === "abort-first") {
+          const pAbort = triggerNoShowAbort ? triggerNoShowAbort(matchId) : Promise.resolve();
+          c2.socket.disconnect();
+          await pAbort;
+        } else {
+          c2.socket.disconnect();
+          if (triggerNoShowAbort) await triggerNoShowAbort(matchId);
+        }
+
+        const done = await waitUntil(() => c1.resolved.length === 1, 2_000);
+        await sleep(80);
+        const settlements = await db.select().from(matchSettlements).where(eq(matchSettlements.matchId, matchId));
+        const b1 = await getBalances(u1.userId);
+        const b2 = await getBalances(u2.userId);
+        const totalCoins = b1.coins + b2.coins;
+
+        check(
+          `T26 (${order}): exactly 1 settlement and Coins strictly conserved (total=200)`,
+          Boolean(triggerNoShowAbort) && done && settlements.length === 1 && totalCoins === 200,
+          `done=${done} settlements=${settlements.length} status=${settlements[0]?.status} total=${totalCoins}`,
+        );
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // T27: Stuck-match watchdog (arcade only, cancelled on 1st submit, race-safe)
+    // -----------------------------------------------------------------------
+    console.log("\nT27: Arcade stuck-match watchdog");
+    {
+      // T27a: nobody submits -> void & refund at shortened watchdog TTL
+      configureTimers?.({ noShowAbortMs: null, arcadeWatchdogMs: 180, reconnectGraceMs: null });
+      const u1 = await createUser("t27a", 100);
+      const u2 = await createUser("t27b", 100);
+      const c1 = await connectUser(u1);
+      const c2 = await connectUser(u2);
+
+      const m1 = await pairViaQueue(c1, c2, "stack-tower", 20);
+      const watchdogFired = await waitUntil(() => c1.resolved.length === 1 && c2.resolved.length === 1, 1_500);
+      const row1 = await db.query.matchesHistory.findFirst({ where: eq(matchesHistory.id, m1) });
+      const settlements1 = await db.select().from(matchSettlements).where(eq(matchSettlements.matchId, m1));
+      const b1 = await getBalances(u1.userId);
+      const b2 = await getBalances(u2.userId);
+
+      check(
+        "T27a: arcade watchdog aborts & refunds when neither player submits",
+        watchdogFired &&
+          row1?.status === "ABORTED" &&
+          settlements1.length === 1 &&
+          settlements1[0].status === "VOIDED" &&
+          c1.resolved[0]?.outcome === "void" &&
+          b1.coins === 100 &&
+          b2.coins === 100,
+        `fired=${watchdogFired} status=${row1?.status} settlements=${settlements1.length} b1=${b1.coins} b2=${b2.coins}`,
+      );
+
+      // T27b: first submitScore cancels watchdog (match does NOT abort at 180ms)
+      configureTimers?.({ noShowAbortMs: null, arcadeWatchdogMs: 180, reconnectGraceMs: null });
+      const u3 = await createUser("t27c", 100);
+      const u4 = await createUser("t27d", 100);
+      const c3 = await connectUser(u3);
+      const c4 = await connectUser(u4);
+
+      const m2 = await pairViaQueue(c3, c4, "space-blaster", 20);
+      c3.socket.emit("submitScore", { matchId: m2, score: 120, reason: "collision" });
+      await sleep(280); // past 180ms watchdog
+      const debug2 = getMatchDebugState ? getMatchDebugState(m2) : null;
+      check(
+        "T27b: first submitScore cancels arcade watchdog (existing 120s forfeit rule stays active)",
+        Boolean(debug2) && debug2!.inMatches && !debug2!.hasWatchdogTimer && c3.resolved.length === 0,
+        `debug=${JSON.stringify(debug2)} resolved=${c3.resolved.length}`,
+      );
+      c4.socket.emit("submitScore", { matchId: m2, score: 40, reason: "collision" });
+      await waitUntil(() => c3.resolved.length === 1, 1_500);
+
+      // T27c: turn-based match ("blitz-chess") gets NO watchdog
+      const u5 = await createUser("t27e", 100);
+      const u6 = await createUser("t27f", 100);
+      const c5 = await connectUser(u5);
+      const c6 = await connectUser(u6);
+
+      const m3 = await pairViaQueue(c5, c6, "blitz-chess", 10);
+      await sleep(260); // past 180ms arcade watchdog
+      const debug3 = getMatchDebugState ? getMatchDebugState(m3) : null;
+      check(
+        "T27c: turn-based match (blitz-chess) gets NO arcade watchdog",
+        Boolean(debug3) && debug3!.inMatches && !debug3!.hasWatchdogTimer && c5.resolved.length === 0,
+        `debug=${JSON.stringify(debug3)} resolved=${c5.resolved.length}`,
+      );
+      c5.socket.emit("turn_match:resign", { matchId: m3 });
+      await waitUntil(() => c5.resolved.length === 1, 1_500);
+
+      // T27d: watchdog racing 1st + 2nd submitScore -> exactly 1 settlement & Coins conserved
+      configureTimers?.({ noShowAbortMs: null, arcadeWatchdogMs: 5_000, reconnectGraceMs: null });
+      const u7 = await createUser("t27g", 100);
+      const u8 = await createUser("t27h", 100);
+      const c7 = await connectUser(u7);
+      const c8 = await connectUser(u8);
+      const m4 = await pairViaQueue(c7, c8, "space-blaster", 25);
+
+      const pWatchdog = triggerWatchdogAbort ? triggerWatchdogAbort(m4) : Promise.resolve();
+      c7.socket.emit("submitScore", { matchId: m4, score: 100, reason: "done" });
+      c8.socket.emit("submitScore", { matchId: m4, score: 50, reason: "done" });
+      await pWatchdog;
+      const done4 = await waitUntil(() => c7.resolved.length === 1, 2_000);
+      await sleep(80);
+      const settlements4 = await db.select().from(matchSettlements).where(eq(matchSettlements.matchId, m4));
+      const b7 = await getBalances(u7.userId);
+      const b8 = await getBalances(u8.userId);
+
+      check(
+        "T27d: watchdog racing submitScore leaves exactly 1 settlement and conserves Coins (total=200)",
+        Boolean(triggerWatchdogAbort) && done4 && settlements4.length === 1 && b7.coins + b8.coins === 200,
+        `done=${done4} settlements=${settlements4.length} total=${b7.coins + b8.coins}`,
+      );
+    }
+
+    // -----------------------------------------------------------------------
+    // T8c: Transient DB error during abort keeps match in memory and retries
+    // -----------------------------------------------------------------------
+    console.log("\nT8c: Transient DB failure during abort retries and settles cleanly");
+    {
+      configureTimers?.({ noShowAbortMs: 140, arcadeWatchdogMs: null, reconnectGraceMs: null });
+      let injectedAttempts = 0;
+      matchesMod.configureTerminalResolutionRetryForTests({
+        retryDelayMs: 50,
+        failureInjector: (_mid, attempt) => {
+          injectedAttempts = attempt;
+          if (attempt === 1) {
+            const err = Object.assign(new Error("simulated transient db error"), { code: "08006" });
+            throw err;
+          }
+        },
+      });
+      try {
+        const u1 = await createUser("t8ca", 100);
+        const u2 = await createUser("t8cb", 100);
+        const c1 = await connectUser(u1, { readyAck: true });
+        const c2 = await connectUser(u2, { readyAck: true });
+        const retryMatchId = await pairViaQueue(c1, c2, "space-blaster", 25);
+        const resolvedAfterRetry = await waitUntil(() => c1.resolved.length === 1 && c2.resolved.length === 1, 2_000);
+        const settlements = await db.select().from(matchSettlements).where(eq(matchSettlements.matchId, retryMatchId));
+        const b1 = await getBalances(u1.userId);
+        const b2 = await getBalances(u2.userId);
+        check(
+          "T8c: abort keeps match in memory on transient DB error, retries, and commits 1 VOIDED settlement with full refund",
+          resolvedAfterRetry &&
+            injectedAttempts >= 2 &&
+            settlements.length === 1 &&
+            settlements[0].status === "VOIDED" &&
+            c1.resolved[0]?.outcome === "void" &&
+            b1.coins === 100 &&
+            b2.coins === 100,
+          `resolved=${resolvedAfterRetry} attempts=${injectedAttempts} settlements=${settlements.length} b1=${b1.coins} b2=${b2.coins}`,
+        );
+      } finally {
+        matchesMod.configureTerminalResolutionRetryForTests({ failureInjector: null, retryDelayMs: null });
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // T30: Unref'd timers do not block clean shutdown
+    // -----------------------------------------------------------------------
+    console.log("\nT30: Active abort/watchdog timers are cleaned up cleanly on server close");
+    {
+      configureTimers?.({ noShowAbortMs: 60_000, arcadeWatchdogMs: 600_000, reconnectGraceMs: null });
+      const u1 = await createUser("t30a", 100);
+      const u2 = await createUser("t30b", 100);
+      const c1 = await connectUser(u1, { readyAck: true });
+      const c2 = await connectUser(u2, { readyAck: true });
+      const m = await pairViaQueue(c1, c2, "space-blaster", 0);
+      const debugBeforeClose = getMatchDebugState ? getMatchDebugState(m) : null;
+      check(
+        "T30: active match armed unref'd noShowTimer and watchdogTimer",
+        Boolean(debugBeforeClose) && debugBeforeClose!.hasNoShowTimer && debugBeforeClose!.hasWatchdogTimer,
+        `debug=${JSON.stringify(debugBeforeClose)}`,
+      );
+    }
+  } finally {
+    configureTimers?.({ noShowAbortMs: null, arcadeWatchdogMs: null, reconnectGraceMs: null });
+    for (const c of clients) {
+      c.socket.disconnect();
+    }
+    await new Promise<void>((resolve) => ioServer.close(() => resolve()));
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    await pool.end();
+  }
+
+  console.log(`\nStage 4 Abort & Watchdog DB Safety: ${passed} passed, ${failed} failed`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch(async (err) => {
+  console.error(err);
+  await pool.end().catch(() => {});
+  process.exit(1);
+});

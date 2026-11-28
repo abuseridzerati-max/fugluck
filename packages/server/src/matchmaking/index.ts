@@ -20,14 +20,17 @@ import {
   handleRespondInvite,
 } from "./invites";
 import {
+  clearAllActiveMatchTimers,
   createMatchForQueue,
   handleDeclineRematch,
   handleDisconnect,
   handleMatchJoin,
+  handleMatchReady,
   handleReconnect,
   handleRequestRematch,
   isSocketInMatch,
   isUserInActiveOrInFlightMatch,
+  markMatchPlayerPresent,
   recoverOrphanMatches,
   submitScore,
 } from "./matches";
@@ -82,15 +85,18 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
     authority.close();
     turnBasedPvpRuntime.close();
     clearAllSeeks();
+    clearAllActiveMatchTimers();
     return closeSockets(...args);
   };
   io.engine.on('close', () => {
     authority.close();
     turnBasedPvpRuntime.close();
+    clearAllActiveMatchTimers();
   });
   httpServer.once('close', () => {
     authority.close();
     turnBasedPvpRuntime.close();
+    clearAllActiveMatchTimers();
   });
   io.use(socketAuthMiddleware);
 
@@ -133,6 +139,11 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
         return;
       }
       handleMatchJoin(socket, payload);
+    });
+
+    socket.on("match:ready", (payload) => {
+      if (!checkSocketRateLimit(socket.id, "match:ready", 10, 10_000)) return;
+      handleMatchReady(socket, payload);
     });
 
     const handleJoinCompetition = async (payload: any) => {
@@ -308,6 +319,9 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
 
     socket.on("turn_match:move", (payload) => {
       if (!checkSocketRateLimit(socket.id, "turn_match:move", 20, 5_000)) return;
+      if (payload && typeof payload.matchId === "string") {
+        markMatchPlayerPresent(payload.matchId, socket.data.userId);
+      }
       turnBasedPvpRuntime.handleMove(socket, payload);
     });
 
