@@ -501,6 +501,44 @@ export class TurnBasedPvpRuntime {
     }
   }
 
+  public getStateForUser(matchId: string, userId: string): TurnMatchStatePayload | null {
+    const session = this.sessions.get(matchId);
+    if (!session) return null;
+
+    let seat: TurnMatchSeat | null = null;
+    if (session.p1.userId === userId) seat = "p1";
+    else if (session.p2.userId === userId) seat = "p2";
+    if (!seat) return null;
+
+    // Pure read-only clock projection — never starts, resets, or mutates session clocks.
+    const now = Date.now();
+    const activeTurn = session.adapter.getActiveTurn(session.state);
+    const elapsed =
+      !session.ended && now > session.lastClockUpdateMs && now >= session.clockStartedAtMs
+        ? now - session.lastClockUpdateMs
+        : 0;
+    const p1ClockMs = activeTurn === "p1" ? Math.max(0, session.p1ClockMs - elapsed) : session.p1ClockMs;
+    const p2ClockMs = activeTurn === "p2" ? Math.max(0, session.p2ClockMs - elapsed) : session.p2ClockMs;
+    const serialized = session.adapter.serializeState(session.state);
+
+    return {
+      matchId: session.matchId,
+      gameId: session.gameId,
+      yourSeat: seat,
+      activeTurn,
+      turnNumber: session.adapter.getTurnNumber(session.state),
+      p1Username: session.p1.username,
+      p2Username: session.p2.username,
+      p1ClockMs: Math.round(p1ClockMs),
+      p2ClockMs: Math.round(p2ClockMs),
+      serverTimeMs: now,
+      boardState: serialized.boardState,
+      lastMove: serialized.lastMove,
+      inCheck: serialized.inCheck,
+      ended: session.ended,
+    };
+  }
+
   public rebindSocket(matchId: string, userId: string, newSocket: MatchmakingSocket): void {
     const session = this.sessions.get(matchId);
     if (!session) return;

@@ -23,6 +23,7 @@ import {
   createMatchForQueue,
   handleDeclineRematch,
   handleDisconnect,
+  handleMatchJoin,
   handleReconnect,
   handleRequestRematch,
   isSocketInMatch,
@@ -120,6 +121,18 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
     socket.on("cancelQueue", () => {
       if (!checkSocketRateLimit(socket.id, "cancelQueue", 10, 10_000)) return;
       handleCancelQueue(socket);
+    });
+
+    socket.on("match:join", (payload) => {
+      if (!checkSocketRateLimit(socket.id, "match:join", 10, 10_000)) {
+        socket.emit("match:error", {
+          matchId: typeof payload?.matchId === "string" ? payload.matchId : "",
+          code: "INVALID_PAYLOAD",
+          message: "Too many match join requests.",
+        });
+        return;
+      }
+      handleMatchJoin(socket, payload);
     });
 
     const handleJoinCompetition = async (payload: any) => {

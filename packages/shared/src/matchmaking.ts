@@ -216,6 +216,35 @@ export type TurnMatchErrorPayload = {
   message: string;
 };
 
+export type MatchLookupResult = {
+  outcome: MatchOutcome;
+  yourScore: number | null;
+  opponentScore: number | null;
+  winnerId: string | null;
+  statusReason: string | null;
+};
+
+export type MatchLookupResponse = {
+  matchId: string;
+  gameId: string;
+  seed: number;
+  currency: "COINS";
+  stake: number;
+  status: string;
+  yourUsername: string;
+  opponentUsername: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  result: MatchLookupResult | null;
+  turnMatchState: TurnMatchStatePayload | null;
+};
+
+export type MatchJoinErrorPayload = {
+  matchId: string;
+  code: "NOT_FOUND" | "INVALID_PAYLOAD" | "MATCH_ENDED";
+  message: string;
+};
+
 export interface ClientToServerEvents {
   'authority:ready': (payload: AuthorityBinding) => void;
   'authority:controls': (payload: AuthorityControls) => void;
@@ -223,6 +252,7 @@ export interface ClientToServerEvents {
   'authority:forfeit': (payload: AuthorityBinding) => void;
   joinQueue: (payload: JoinQueuePayload) => void;
   cancelQueue: () => void;
+  "match:join": (payload: { matchId: string }) => void;
   submitScore: (payload: SubmitScorePayload) => void;
   visibilityHidden: (payload: VisibilityHiddenPayload) => void;
   inviteFriend: (payload: InviteFriendPayload) => void;
@@ -252,6 +282,7 @@ export interface ServerToClientEvents {
   'authority:error': (payload: { code: string }) => void;
   matched: (payload: MatchedPayload) => void;
   matchResolved: (payload: MatchResolvedPayload) => void;
+  "match:error"?: (payload: MatchJoinErrorPayload) => void;
   queueError: (payload: QueueErrorPayload) => void;
   queueCancelled?: () => void;
   queueExpired?: (payload: { gameId: string; currency: "COINS"; stake: number; message: string }) => void;

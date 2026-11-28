@@ -1,6 +1,6 @@
 import { logger } from '../utils/safeLogger';
 import { randomUUID } from "node:crypto";
-import type { PlayerResult, SubmitScorePayload, TurnMatchEndReason, TurnMatchSeat } from "@fugluck/shared";
+import type { MatchLookupResponse, PlayerResult, SubmitScorePayload, TurnMatchEndReason, TurnMatchSeat } from "@fugluck/shared";
 import { asc, eq, or, sql } from "drizzle-orm";
 import { determineDisconnectOutcome, determineMatchOutcome, type SidedSubmission } from "../validation/matchOutcome";
 import { db } from "../db/client";
@@ -706,6 +706,82 @@ export function handleReconnect(userId: string, newSocket: MatchmakingSocket): b
     }
   }
   return false;
+}
+
+export function getLiveMatchForParticipant(matchId: string, userId: string): MatchLookupResponse | null {
+  const match = matches.get(matchId);
+  if (!match) return null;
+
+  const viewer = playerForUserId(match, userId);
+  if (!viewer) return null;
+
+  const opponent = match.players[0].userId === userId ? match.players[1] : match.players[0];
+  return {
+    matchId: match.id,
+    gameId: match.gameId,
+    seed: match.seed,
+    currency: match.currency,
+    stake: match.stake,
+    status: "ACTIVE",
+    yourUsername: viewer.username,
+    opponentUsername: opponent.username,
+    startedAt: new Date(match.startedAt).toISOString(),
+    endedAt: null,
+    // Never expose opponent's submitted score before match resolution.
+    result: null,
+    turnMatchState: turnBasedPvpRuntime.getStateForUser(match.id, userId),
+  };
+}
+
+// Participant join-by-matchId (Stage 2). Re-emits the same live match state
+// as the reconnect path without altering handleReconnect or mutating clocks.
+// Non-participants and unknown matchIds receive an identical NOT_FOUND error.
+export function handleMatchJoin(socket: MatchmakingSocket, payload: { matchId?: unknown } | null | undefined): boolean {
+  if (!payload || typeof payload.matchId !== "string" || payload.matchId.trim().length === 0) {
+    socket.emit("match:error", {
+      matchId: "",
+      code: "INVALID_PAYLOAD",
+      message: "Invalid match id.",
+    });
+    return false;
+  }
+
+  const matchId = payload.matchId.trim();
+  const match = matches.get(matchId);
+  const player = match ? playerForUserId(match, socket.data.userId) : null;
+  if (!match || !player) {
+    socket.emit("match:error", {
+      matchId,
+      code: "NOT_FOUND",
+      message: "Match not found.",
+    });
+    return false;
+  }
+
+  const timerKey = `${matchId}:${player.userId}`;
+  const timer = disconnectTimers.get(timerKey);
+  if (timer) {
+    clearTimeout(timer);
+    disconnectTimers.delete(timerKey);
+  }
+
+  if (player.socket !== socket) {
+    socketToMatch.delete(player.socket);
+    player.socket = socket;
+  }
+  socketToMatch.set(socket, matchId);
+
+  const opponent = match.players[0].userId === player.userId ? match.players[1] : match.players[0];
+  if (socket.connected) {
+    socket.emit("matched", {
+      matchId,
+      gameId: match.gameId,
+      seed: match.seed,
+      opponentUsername: opponent.username,
+    });
+  }
+  turnBasedPvpRuntime.rebindSocket(matchId, player.userId, socket);
+  return true;
 }
 
 export function getActiveMatchesSummary() {
