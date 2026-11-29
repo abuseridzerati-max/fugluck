@@ -15,7 +15,9 @@
 import "./require-disposable-test-database.ts";
 
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
 import { db, pool } from "../packages/server/src/db/client.ts";
@@ -59,7 +61,39 @@ type TrackedClient = {
   queueErrors: Array<{ message: string }>;
 };
 
+async function runT30UnrefChild(): Promise<void> {
+  matchesMod.configureMatchTimersForTests({ noShowAbortMs: 60_000, arcadeWatchdogMs: 600_000 });
+  const id1 = `t30_unref_${randomUUID().slice(0, 8)}_a`;
+  const id2 = `t30_unref_${randomUUID().slice(0, 8)}_b`;
+  const mkSocket = (userId: string, username: string) =>
+    ({
+      id: userId,
+      connected: true,
+      data: { userId, username, isGuest: false, readyAck: true },
+      emit() {},
+    }) as any;
+  const res = await matchesMod.createMatchForQueue(
+    "space-blaster",
+    { socket: mkSocket(id1, "t30a"), userId: id1, username: "t30a", currency: "COINS", stake: 0 },
+    { socket: mkSocket(id2, "t30b"), userId: id2, username: "t30b", currency: "COINS", stake: 0 },
+    123456,
+  );
+  const dbg = res.matchId ? matchesMod.getMatchDebugStateForTests(res.matchId) : null;
+  if (!dbg || !dbg.hasNoShowTimer || !dbg.hasWatchdogTimer) {
+    console.error("TIMERS_NOT_ARMED", JSON.stringify(dbg));
+    process.exit(2);
+  }
+  // Close ONLY the DB pool — deliberately do NOT clear match timers and do NOT call process.exit().
+  // If noShowTimer or watchdogTimer is NOT unref'd, Node will stay alive for 60s+ and get killed by parent.
+  await pool.end();
+  console.log("NATURAL_EXIT_READY");
+}
+
 async function main() {
+  if (process.argv.includes("--t30-unref-child")) {
+    await runT30UnrefChild();
+    return;
+  }
   const mod = matchesMod as Record<string, unknown>;
   const configureTimers = mod.configureMatchTimersForTests as
     | ((opts: { noShowAbortMs?: number | null; arcadeWatchdogMs?: number | null; reconnectGraceMs?: number | null }) => void)
@@ -333,7 +367,7 @@ async function main() {
     // -----------------------------------------------------------------------
     console.log("\nT16 & T28: Presence cancels no-show timer, match:ready causes no loop, match:join counts as presence");
     {
-      configureTimers?.({ noShowAbortMs: 220, arcadeWatchdogMs: null, reconnectGraceMs: null });
+      configureTimers?.({ noShowAbortMs: 400, arcadeWatchdogMs: null, reconnectGraceMs: null });
       const u1 = await createUser("t16a", 100);
       const u2 = await createUser("t16b", 100);
       const c1 = await connectUser(u1, { readyAck: true });
@@ -344,20 +378,26 @@ async function main() {
       // c1 confirms via match:ready (silent — must NOT re-emit matched), c2 confirms via match:join
       (c1.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:ready", { matchId });
       (c2.socket as unknown as { emit: (e: string, p: unknown) => void }).emit("match:join", { matchId });
-      await sleep(320); // well past 220ms noShowAbortMs
+      // Check STRICTLY BEFORE the 400ms deadline so an uncleared timer cannot mask itself by firing first
+      await sleep(60);
+      const debugBeforeDeadline = getMatchDebugState ? getMatchDebugState(matchId) : null;
 
-      const debug = getMatchDebugState ? getMatchDebugState(matchId) : null;
-      // Also invoke triggerNoShowAbort explicitly to verify late callback is a no-op
+      await sleep(420); // now past 400ms noShowAbortMs
+      // Explicitly invoke triggerNoShowAbort and wait for any wrongly emitted event before asserting
       if (triggerNoShowAbort) await triggerNoShowAbort(matchId);
+      await sleep(50);
+      const debugAfterLateTrigger = getMatchDebugState ? getMatchDebugState(matchId) : null;
 
       check(
-        "T16: both present before deadline clears timer; match stays ACTIVE past deadline and late abort callback is no-op",
-        Boolean(debug) &&
-          debug!.inMatches &&
-          !debug!.hasNoShowTimer &&
+        "T16: both present clears timer BEFORE deadline; match stays ACTIVE past deadline and late abort callback is no-op",
+        Boolean(debugBeforeDeadline) &&
+          debugBeforeDeadline!.inMatches &&
+          !debugBeforeDeadline!.hasNoShowTimer &&
+          Boolean(debugAfterLateTrigger) &&
+          debugAfterLateTrigger!.inMatches &&
           c1.resolved.length === 0 &&
           c2.resolved.length === 0,
-        `debug=${JSON.stringify(debug)} resolved=${c1.resolved.length}/${c2.resolved.length}`,
+        `before=${JSON.stringify(debugBeforeDeadline)} after=${JSON.stringify(debugAfterLateTrigger)} resolved=${c1.resolved.length}/${c2.resolved.length}`,
       );
       check(
         "T28: match:ready does NOT re-emit matched (no loop) and match:join counted as presence",
@@ -616,21 +656,66 @@ async function main() {
     }
 
     // -----------------------------------------------------------------------
-    // T30: Unref'd timers do not block clean shutdown
+    // T8d: FOR UPDATE status guard blocks abort when DB row is already terminal
     // -----------------------------------------------------------------------
-    console.log("\nT30: Active abort/watchdog timers are cleaned up cleanly on server close");
+    console.log("\nT8d: FOR UPDATE terminal status guard prevents duplicate settlement/overwrite");
     {
-      configureTimers?.({ noShowAbortMs: 60_000, arcadeWatchdogMs: 600_000, reconnectGraceMs: null });
-      const u1 = await createUser("t30a", 100);
-      const u2 = await createUser("t30b", 100);
+      configureTimers?.({ noShowAbortMs: 5_000, arcadeWatchdogMs: null, reconnectGraceMs: null });
+      const u1 = await createUser("t8da", 100);
+      const u2 = await createUser("t8db", 100);
       const c1 = await connectUser(u1, { readyAck: true });
       const c2 = await connectUser(u2, { readyAck: true });
-      const m = await pairViaQueue(c1, c2, "space-blaster", 0);
-      const debugBeforeClose = getMatchDebugState ? getMatchDebugState(m) : null;
+      const mId = await pairViaQueue(c1, c2, "space-blaster", 20);
+
+      // Simulate an already-committed terminal status in DB while memory still holds the match
+      await db.update(matchesHistory).set({ status: "COMPLETED" }).where(eq(matchesHistory.id, mId));
+      if (triggerNoShowAbort) await triggerNoShowAbort(mId);
+      await sleep(60);
+
+      const row = await db.query.matchesHistory.findFirst({ where: eq(matchesHistory.id, mId) });
+      const settlements = await db.select().from(matchSettlements).where(eq(matchSettlements.matchId, mId));
       check(
-        "T30: active match armed unref'd noShowTimer and watchdogTimer",
-        Boolean(debugBeforeClose) && debugBeforeClose!.hasNoShowTimer && debugBeforeClose!.hasWatchdogTimer,
-        `debug=${JSON.stringify(debugBeforeClose)}`,
+        "T8d: FOR UPDATE status guard turns abort into no-op when DB row is already terminal",
+        row?.status === "COMPLETED" && settlements.length === 0 && c1.resolved.length === 0 && c2.resolved.length === 0,
+        `status=${row?.status} settlements=${settlements.length} resolved=${c1.resolved.length}/${c2.resolved.length}`,
+      );
+    }
+
+    // -----------------------------------------------------------------------
+    // T30: Unref'd timers allow natural Node event-loop exit without process.exit()
+    // -----------------------------------------------------------------------
+    console.log("\nT30: Active abort/watchdog timers are unref'd (natural process exit without clearing timers)");
+    {
+      const selfFile = fileURLToPath(import.meta.url);
+      const result = await new Promise<{ exitedNaturally: boolean; exitCode: number | null; elapsedMs: number; output: string }>((resolve) => {
+        const started = Date.now();
+        const child = spawn(process.execPath, ["--import", "tsx", selfFile, "--t30-unref-child"], {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            DATABASE_URL: "postgresql://unused@127.0.0.1:1/fugluck_application_unreachable",
+          },
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let out = "";
+        let timedOut = false;
+        child.stdout.on("data", (d) => { out += String(d); });
+        child.stderr.on("data", (d) => { out += String(d); });
+        const killTimer = setTimeout(() => {
+          timedOut = true;
+          child.kill("SIGKILL");
+        }, 5_500);
+        child.on("close", (code) => {
+          clearTimeout(killTimer);
+          resolve({ exitedNaturally: !timedOut, exitCode: code, elapsedMs: Date.now() - started, output: out.trim() });
+        });
+      });
+
+      check(
+        "T30: active match armed unref'd noShowTimer and watchdogTimer (child exits naturally without clearing timers)",
+        result.exitedNaturally && result.exitCode === 0 && result.output.includes("NATURAL_EXIT_READY"),
+        `exitedNaturally=${result.exitedNaturally} code=${result.exitCode} elapsedMs=${result.elapsedMs} output=${result.output.slice(-200)}`,
       );
     }
   } finally {
