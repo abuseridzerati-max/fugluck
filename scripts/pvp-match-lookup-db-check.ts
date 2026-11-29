@@ -14,7 +14,7 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
 import { db, pool } from "../packages/server/src/db/client.ts";
-import { users } from "../packages/server/src/db/schema.ts";
+import { matchesHistory, users } from "../packages/server/src/db/schema.ts";
 import { SESSION_COOKIE_NAME, signGuestTicket, signSessionToken, verifyGuestTicket } from "../packages/server/src/auth/jwt.ts";
 import { hashPassword } from "../packages/server/src/auth/password.ts";
 import { attachMatchmaking, waitForMatchmakingStartup } from "../packages/server/src/matchmaking/index.ts";
@@ -393,6 +393,64 @@ async function main() {
       cHost.socket.emit("submitScore", { matchId: guestMatchId, score: 50, reason: "done" });
       cGuest1.socket.emit("submitScore", { matchId: guestMatchId, score: 40, reason: "done" });
       await waitUntil(() => cHost.matchResolved.length === 1, 2_000);
+    }
+
+    // -----------------------------------------------------------------------
+    // T31: GET /api/matches/history maps ABORTED/VOIDED/INTERRUPTED to "void"
+    //      while preserving win, loss, and draw for normal matches
+    // -----------------------------------------------------------------------
+    console.log("\nT31: GET /api/matches/history outcome mapping (void vs win/loss/draw)");
+    {
+      const h1 = await createUser("hist1");
+      const h2 = await createUser("hist2");
+      const now = Date.now();
+      const rowsToInsert = [
+        { id: `${runPrefix}_h_aborted`, status: "ABORTED", winnerId: null, scoreP1: 0, scoreP2: 0, offsetMs: 1000 },
+        { id: `${runPrefix}_h_voided`, status: "VOIDED", winnerId: null, scoreP1: 0, scoreP2: 0, offsetMs: 2000 },
+        { id: `${runPrefix}_h_interrupted`, status: "INTERRUPTED", winnerId: null, scoreP1: 0, scoreP2: 0, offsetMs: 3000 },
+        { id: `${runPrefix}_h_win`, status: "COMPLETED", winnerId: h1.userId, scoreP1: 120, scoreP2: 50, offsetMs: 4000 },
+        { id: `${runPrefix}_h_loss`, status: "COMPLETED", winnerId: h2.userId, scoreP1: 30, scoreP2: 90, offsetMs: 5000 },
+        { id: `${runPrefix}_h_draw`, status: "DRAW", winnerId: null, scoreP1: 80, scoreP2: 80, offsetMs: 6000 },
+      ];
+      for (const r of rowsToInsert) {
+        await db.insert(matchesHistory).values({
+          id: r.id,
+          gameId: "space-blaster",
+          player1Id: h1.userId,
+          player2Id: h2.userId,
+          winnerId: r.winnerId,
+          currency: "COINS",
+          stake: 10,
+          seed: 4242,
+          scoreP1: r.scoreP1,
+          scoreP2: r.scoreP2,
+          status: r.status,
+          createdAt: new Date(now + r.offsetMs),
+        });
+      }
+
+      const histRes = await fetch(`${baseUrl}/api/matches/history`, {
+        headers: { Cookie: `${SESSION_COOKIE_NAME}=${h1.token}` },
+      });
+      const histJson = (await histRes.json()) as { matches?: Array<{ id: string; outcome: string }> };
+      const byId = new Map((histJson.matches ?? []).map((m) => [m.id, m.outcome]));
+
+      check(
+        "T31a: /api/matches/history returns outcome='void' for ABORTED, VOIDED, and INTERRUPTED",
+        histRes.status === 200 &&
+          byId.get(`${runPrefix}_h_aborted`) === "void" &&
+          byId.get(`${runPrefix}_h_voided`) === "void" &&
+          byId.get(`${runPrefix}_h_interrupted`) === "void",
+        `status=${histRes.status} aborted=${byId.get(`${runPrefix}_h_aborted`)} voided=${byId.get(`${runPrefix}_h_voided`)} interrupted=${byId.get(`${runPrefix}_h_interrupted`)}`,
+      );
+      check(
+        "T31b: /api/matches/history still returns win, loss, and draw correctly for normal matches",
+        histRes.status === 200 &&
+          byId.get(`${runPrefix}_h_win`) === "win" &&
+          byId.get(`${runPrefix}_h_loss`) === "loss" &&
+          byId.get(`${runPrefix}_h_draw`) === "draw",
+        `win=${byId.get(`${runPrefix}_h_win`)} loss=${byId.get(`${runPrefix}_h_loss`)} draw=${byId.get(`${runPrefix}_h_draw`)}`,
+      );
     }
 
     // Keep createMatch import unused warning clean by confirming type compatibility

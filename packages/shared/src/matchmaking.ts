@@ -49,6 +49,8 @@ export type PlayerResult =
 // means neither player submitted a casual score; see matchOutcome.ts.
 export type MatchOutcome = "win" | "loss" | "draw" | "void";
 
+export type MatchAbortCode = "no_show" | "unready_disconnect" | "watchdog";
+
 export type MatchResolvedPayload = {
   matchId: string;
   outcome: MatchOutcome;
@@ -57,8 +59,10 @@ export type MatchResolvedPayload = {
   // True when the opponent is still on the results screen and a rematch can
   // be offered. False after a disconnect resolution or if they already left.
   canRematch: boolean;
-  // Optional explanation for cancelled/aborted/voided matches.
+  // Optional English explanation for cancelled/aborted/voided matches (backward compatible).
   reason?: string;
+  // Structured abort reason code for client localization.
+  abortCode?: MatchAbortCode;
 };
 
 // Evidence-only — logged server-side, never affects a casual match outcome.

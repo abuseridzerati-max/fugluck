@@ -80,9 +80,14 @@ matchesRouter.get("/history", attachSession, requireAuth, matchHistoryLimiter, a
     const userScore = isP1 ? m.scoreP1 : m.scoreP2;
     const opponentScore = isP1 ? m.scoreP2 : m.scoreP1;
 
-    let outcome = "draw";
-    if (m.winnerId === userId) outcome = "win";
-    else if (m.winnerId) outcome = "loss";
+    let outcome: MatchOutcome = "draw";
+    if (m.status === "ABORTED" || m.status === "VOIDED" || m.status === "INTERRUPTED") {
+      outcome = "void";
+    } else if (m.winnerId === userId) {
+      outcome = "win";
+    } else if (m.winnerId) {
+      outcome = "loss";
+    }
 
     return {
       id: m.id,

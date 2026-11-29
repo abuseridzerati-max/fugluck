@@ -17,6 +17,7 @@ export type {
   InviteReceivedPayload,
   InviteRejectedPayload,
   JoinQueuePayload,
+  MatchAbortCode,
   MatchedPayload,
   MatchJoinErrorPayload,
   MatchLookupResponse,

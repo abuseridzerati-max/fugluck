@@ -1,6 +1,6 @@
 import { logger } from '../utils/safeLogger';
 import { randomUUID } from "node:crypto";
-import type { MatchLookupResponse, PlayerResult, SubmitScorePayload, TurnMatchEndReason, TurnMatchSeat } from "@fugluck/shared";
+import type { MatchAbortCode, MatchLookupResponse, PlayerResult, SubmitScorePayload, TurnMatchEndReason, TurnMatchSeat } from "@fugluck/shared";
 import { asc, eq, or, sql } from "drizzle-orm";
 import { determineDisconnectOutcome, determineMatchOutcome, type SidedSubmission } from "../validation/matchOutcome";
 import { db } from "../db/client";
@@ -111,6 +111,7 @@ function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
 }
 
 type AbortResolutionInfo = {
+  abortCode: MatchAbortCode;
   reason: string;
   statusReason: string;
 };
@@ -367,6 +368,7 @@ export async function triggerNoShowAbort(matchId: string): Promise<void> {
     match.noShowTimer = null;
   }
   await emitResolved(match, undefined, {
+    abortCode: "no_show",
     reason: "Match cancelled — opponent failed to join in time. Your stake has been refunded.",
     statusReason: "Aborted: player failed to join in time",
   });
@@ -382,6 +384,7 @@ export async function triggerWatchdogAbort(matchId: string): Promise<void> {
     match.watchdogTimer = null;
   }
   await emitResolved(match, undefined, {
+    abortCode: "watchdog",
     reason: "Match cancelled — no score was recorded in time. Your stake has been refunded.",
     statusReason: "Aborted: arcade match watchdog timeout (no scores submitted)",
   });
@@ -552,7 +555,7 @@ async function emitResolved(
         you: r1,
         opponent: r2,
         canRematch,
-        ...(abortInfo ? { reason: abortInfo.reason } : {}),
+        ...(abortInfo ? { reason: abortInfo.reason, abortCode: abortInfo.abortCode } : {}),
       });
     }
     if (p2.socket.connected) {
@@ -562,7 +565,7 @@ async function emitResolved(
         you: r2,
         opponent: r1,
         canRematch,
-        ...(abortInfo ? { reason: abortInfo.reason } : {}),
+        ...(abortInfo ? { reason: abortInfo.reason, abortCode: abortInfo.abortCode } : {}),
       });
     }
   } catch (err) {
@@ -877,6 +880,7 @@ export async function submitScore(socket: MatchmakingSocket, payload: SubmitScor
 async function executeDisconnectForfeit(match: MatchState, disconnected: MatchPlayer): Promise<void> {
   if (match.presenceGated && !match.joinedUserIds.has(disconnected.userId)) {
     await emitResolved(match, undefined, {
+      abortCode: "unready_disconnect",
       reason: "Match cancelled — opponent disconnected before joining. Your stake has been refunded.",
       statusReason: "Aborted: unready player disconnected before joining",
     });

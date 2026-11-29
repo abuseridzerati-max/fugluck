@@ -57,7 +57,7 @@ type TrackedClient = {
   username: string;
   socket: ClientSocket;
   matched: Array<{ matchId: string; gameId: string; seed: number; opponentUsername: string }>;
-  resolved: Array<{ matchId: string; outcome: string; canRematch: boolean; reason?: string }>;
+  resolved: Array<{ matchId: string; outcome: string; canRematch: boolean; reason?: string; abortCode?: string }>;
   queueErrors: Array<{ message: string }>;
 };
 
@@ -70,7 +70,7 @@ async function runT30UnrefChild(): Promise<void> {
       id: userId,
       connected: true,
       data: { userId, username, isGuest: false, readyAck: true },
-      emit() {},
+      emit() { },
     }) as any;
   const res = await matchesMod.createMatchForQueue(
     "space-blaster",
@@ -102,12 +102,12 @@ async function main() {
   const triggerWatchdogAbort = mod.triggerWatchdogAbort as ((matchId: string) => Promise<void>) | undefined;
   const getMatchDebugState = mod.getMatchDebugStateForTests as
     | ((matchId: string) => {
-        inMatches: boolean;
-        socketBindings: number;
-        inFlight: boolean;
-        hasNoShowTimer: boolean;
-        hasWatchdogTimer: boolean;
-      })
+      inMatches: boolean;
+      socketBindings: number;
+      inFlight: boolean;
+      hasNoShowTimer: boolean;
+      hasWatchdogTimer: boolean;
+    })
     | undefined;
 
   const runPrefix = `pvp4_${randomUUID().slice(0, 8)}`;
@@ -238,23 +238,32 @@ async function main() {
       check(
         "T8a: ack-capable no-show triggers ABORTED/VOIDED with 1 settlement and 2 stake_refund rows",
         aborted &&
-          row?.status === "ABORTED" &&
-          settlements.length === 1 &&
-          settlements[0].status === "VOIDED" &&
-          refundRows.length === 2,
+        row?.status === "ABORTED" &&
+        settlements.length === 1 &&
+        settlements[0].status === "VOIDED" &&
+        refundRows.length === 2,
         `aborted=${aborted} status=${row?.status} settlements=${settlements.length} refunds=${refundRows.length}`,
       );
       check(
         "T8b-msg: both players receive matchResolved outcome=void, canRematch=false, non-empty reason, and full balance restored",
         aborted &&
-          c1.resolved[0]?.outcome === "void" &&
-          c2.resolved[0]?.outcome === "void" &&
-          c1.resolved[0]?.canRematch === false &&
-          typeof c1.resolved[0]?.reason === "string" &&
-          c1.resolved[0].reason.length > 0 &&
-          b1.coins === 100 &&
-          b2.coins === 100,
+        c1.resolved[0]?.outcome === "void" &&
+        c2.resolved[0]?.outcome === "void" &&
+        c1.resolved[0]?.canRematch === false &&
+        typeof c1.resolved[0]?.reason === "string" &&
+        c1.resolved[0].reason.length > 0 &&
+        b1.coins === 100 &&
+        b2.coins === 100,
         `r1=${JSON.stringify(c1.resolved[0])} b1=${b1.coins} b2=${b2.coins}`,
+      );
+      check(
+        "T33a: no-show abort sends abortCode='no_show' and preserves English reason",
+        aborted &&
+        c1.resolved[0]?.abortCode === "no_show" &&
+        c2.resolved[0]?.abortCode === "no_show" &&
+        typeof c1.resolved[0]?.reason === "string" &&
+        c1.resolved[0].reason.includes("Match cancelled"),
+        `r1=${JSON.stringify(c1.resolved[0])} r2=${JSON.stringify(c2.resolved[0])}`,
       );
 
       // T8b: calling triggerNoShowAbort concurrently / twice after abort leaves exactly 1 settlement & balance=100
@@ -293,15 +302,15 @@ async function main() {
       check(
         "T24: after abort, matches/socketToMatch/inFlight/timers are clean and both users can immediately re-queue & pair",
         Boolean(debug) &&
-          !debug!.inMatches &&
-          debug!.socketBindings === 0 &&
-          !debug!.inFlight &&
-          !debug!.hasNoShowTimer &&
-          !debug!.hasWatchdogTimer &&
-          c1Requeued &&
-          pairedAgain &&
-          c1.queueErrors.length === err1Before &&
-          c2.queueErrors.length === err2Before,
+        !debug!.inMatches &&
+        debug!.socketBindings === 0 &&
+        !debug!.inFlight &&
+        !debug!.hasNoShowTimer &&
+        !debug!.hasWatchdogTimer &&
+        c1Requeued &&
+        pairedAgain &&
+        c1.queueErrors.length === err1Before &&
+        c2.queueErrors.length === err2Before,
         `debug=${JSON.stringify(debug)} requeued=${c1Requeued} pairedAgain=${pairedAgain}`,
       );
     }
@@ -332,12 +341,20 @@ async function main() {
       check(
         "T15a: unready player disconnect past grace aborts & refunds immediately (not forfeit win, not waiting for 20s)",
         gotAbort &&
-          elapsedMs < 1_500 &&
-          c1.resolved[0]?.outcome === "void" &&
-          row?.status === "ABORTED" &&
-          b1.coins === 100 &&
-          b2.coins === 100,
+        elapsedMs < 1_500 &&
+        c1.resolved[0]?.outcome === "void" &&
+        row?.status === "ABORTED" &&
+        b1.coins === 100 &&
+        b2.coins === 100,
         `gotAbort=${gotAbort} elapsedMs=${elapsedMs} outcome=${c1.resolved[0]?.outcome} status=${row?.status} b1=${b1.coins} b2=${b2.coins}`,
+      );
+      check(
+        "T33b: unready disconnect abort sends abortCode='unready_disconnect' and preserves English reason",
+        gotAbort &&
+        c1.resolved[0]?.abortCode === "unready_disconnect" &&
+        typeof c1.resolved[0]?.reason === "string" &&
+        c1.resolved[0].reason.includes("Match cancelled"),
+        `r1=${JSON.stringify(c1.resolved[0])}`,
       );
 
       // Control: BOTH players send match:ready, THEN c4 disconnects -> c3 wins by forfeit!
@@ -391,12 +408,12 @@ async function main() {
       check(
         "T16: both present clears timer BEFORE deadline; match stays ACTIVE past deadline and late abort callback is no-op",
         Boolean(debugBeforeDeadline) &&
-          debugBeforeDeadline!.inMatches &&
-          !debugBeforeDeadline!.hasNoShowTimer &&
-          Boolean(debugAfterLateTrigger) &&
-          debugAfterLateTrigger!.inMatches &&
-          c1.resolved.length === 0 &&
-          c2.resolved.length === 0,
+        debugBeforeDeadline!.inMatches &&
+        !debugBeforeDeadline!.hasNoShowTimer &&
+        Boolean(debugAfterLateTrigger) &&
+        debugAfterLateTrigger!.inMatches &&
+        c1.resolved.length === 0 &&
+        c2.resolved.length === 0,
         `before=${JSON.stringify(debugBeforeDeadline)} after=${JSON.stringify(debugAfterLateTrigger)} resolved=${c1.resolved.length}/${c2.resolved.length}`,
       );
       check(
@@ -542,13 +559,22 @@ async function main() {
       check(
         "T27a: arcade watchdog aborts & refunds when neither player submits",
         watchdogFired &&
-          row1?.status === "ABORTED" &&
-          settlements1.length === 1 &&
-          settlements1[0].status === "VOIDED" &&
-          c1.resolved[0]?.outcome === "void" &&
-          b1.coins === 100 &&
-          b2.coins === 100,
+        row1?.status === "ABORTED" &&
+        settlements1.length === 1 &&
+        settlements1[0].status === "VOIDED" &&
+        c1.resolved[0]?.outcome === "void" &&
+        b1.coins === 100 &&
+        b2.coins === 100,
         `fired=${watchdogFired} status=${row1?.status} settlements=${settlements1.length} b1=${b1.coins} b2=${b2.coins}`,
+      );
+      check(
+        "T33c: arcade watchdog abort sends abortCode='watchdog' and preserves English reason",
+        watchdogFired &&
+        c1.resolved[0]?.abortCode === "watchdog" &&
+        c2.resolved[0]?.abortCode === "watchdog" &&
+        typeof c1.resolved[0]?.reason === "string" &&
+        c1.resolved[0].reason.includes("Match cancelled"),
+        `r1=${JSON.stringify(c1.resolved[0])} r2=${JSON.stringify(c2.resolved[0])}`,
       );
 
       // T27b: first submitScore cancels watchdog (match does NOT abort at 180ms)
@@ -642,12 +668,12 @@ async function main() {
         check(
           "T8c: abort keeps match in memory on transient DB error, retries, and commits 1 VOIDED settlement with full refund",
           resolvedAfterRetry &&
-            injectedAttempts >= 2 &&
-            settlements.length === 1 &&
-            settlements[0].status === "VOIDED" &&
-            c1.resolved[0]?.outcome === "void" &&
-            b1.coins === 100 &&
-            b2.coins === 100,
+          injectedAttempts >= 2 &&
+          settlements.length === 1 &&
+          settlements[0].status === "VOIDED" &&
+          c1.resolved[0]?.outcome === "void" &&
+          b1.coins === 100 &&
+          b2.coins === 100,
           `resolved=${resolvedAfterRetry} attempts=${injectedAttempts} settlements=${settlements.length} b1=${b1.coins} b2=${b2.coins}`,
         );
       } finally {
@@ -734,6 +760,6 @@ async function main() {
 
 main().catch(async (err) => {
   console.error(err);
-  await pool.end().catch(() => {});
+  await pool.end().catch(() => { });
   process.exit(1);
 });
