@@ -65,7 +65,17 @@
     "win": "Win",
     "loss": "Loss",
     "draw": "Draw",
+    "void": "Cancelled",
     "forfeit": "Forfeit",
+    "cancelledBadge": "CANCELLED",
+    "matchCancelledTitle": "Match Cancelled",
+    "matchCancelledRefunded": "Match cancelled — your stake has been refunded.",
+    "matchEndedEarlyRefunded": "Match ended early — your stake has been refunded.",
+    "abortReason": {
+      "noShow": "Match cancelled — opponent did not join in time. Your stake has been refunded.",
+      "unreadyDisconnect": "Match cancelled — opponent disconnected before joining. Your stake has been refunded.",
+      "watchdog": "Match cancelled — no score was recorded in time. Your stake has been refunded."
+    },
     "reconnect": "Reconnect",
     "stake": "Coins amount",
     "coins": "Coins",

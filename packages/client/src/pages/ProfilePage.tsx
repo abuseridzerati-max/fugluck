@@ -230,7 +230,8 @@ export default function ProfilePage({
                 const gameName = getGameTitle(m.gameId)
                 const isWin = m.outcome === 'win'
                 const isLoss = m.outcome === 'loss'
-                const outcomeColor = isWin ? '#22c55e' : isLoss ? '#f87171' : '#fbbf24'
+                const isVoid = m.outcome === 'void'
+                const outcomeColor = isWin ? '#22c55e' : isLoss ? '#f87171' : isVoid ? '#94a3b8' : '#fbbf24'
 
                 const stakeDisplay = m.currency === 'GEL'
                   ? `TEST ₾${(m.stake / 100).toFixed(2)} (SANDBOX)`
@@ -252,7 +253,9 @@ export default function ProfilePage({
                     <div>
                       <div>
                         <strong style={{ color: outcomeColor }}>
-                          {(t(`game.${m.outcome}`) || m.outcome).toUpperCase()}
+                          {t(`game.${m.outcome}`, {
+                            defaultValue: m.outcome === 'void' ? 'Cancelled' : m.outcome,
+                          }).toUpperCase()}
                         </strong>{' '}
                         — <strong>{gameName}</strong> {t('profileUi.vs')} <strong>{m.opponentUsername}</strong>
                       </div>

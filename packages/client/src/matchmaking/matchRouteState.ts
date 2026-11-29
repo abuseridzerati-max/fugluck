@@ -187,6 +187,8 @@ export function reduceQueueEvent(
   }
 }
 
+export type TranslateFn = (key: string, options?: { defaultValue?: string }) => string
+
 export type ResolvedBannerBadge = {
   label: string
   color: string
@@ -203,16 +205,41 @@ export type ResolvedBanner = {
  * Selects the headline message and badge for casual `MatchResolvedPayload`.
  * Checks `outcome === 'void'` BEFORE `you.status === 'forfeited'` so aborted/
  * cancelled matches (no-show or watchdog) never falsely tell either player
- * that they forfeited.
+ * that they forfeited. When `t` is supplied, chooses translated text by
+ * `abortCode` (or the localized generic cancelled/refunded text when absent/
+ * unknown), never displaying a raw English server `reason`.
  */
-export function selectResolvedBanner(resolution: MatchResolvedPayload): ResolvedBanner {
+export function selectResolvedBanner(resolution: MatchResolvedPayload, t?: TranslateFn): ResolvedBanner {
   const { outcome, you, opponent } = resolution
 
   if (outcome === 'void') {
+    const tr = (key: string, defaultValue: string) => (t ? t(key, { defaultValue }) : defaultValue)
+    let message: string
+    if (resolution.abortCode === 'no_show') {
+      message = tr(
+        'game.abortReason.noShow',
+        'Match cancelled — opponent did not join in time. Your stake has been refunded.',
+      )
+    } else if (resolution.abortCode === 'unready_disconnect') {
+      message = tr(
+        'game.abortReason.unreadyDisconnect',
+        'Match cancelled — opponent disconnected before joining. Your stake has been refunded.',
+      )
+    } else if (resolution.abortCode === 'watchdog') {
+      message = tr(
+        'game.abortReason.watchdog',
+        'Match cancelled — no score was recorded in time. Your stake has been refunded.',
+      )
+    } else if (t) {
+      message = tr('game.matchCancelledRefunded', 'Match cancelled — your stake has been refunded.')
+    } else {
+      message = resolution.reason?.trim() || 'Match cancelled — your stake has been refunded.'
+    }
+
     return {
-      message: resolution.reason?.trim() || 'Match cancelled — your stake has been refunded.',
+      message,
       badge: {
-        label: 'CANCELLED',
+        label: tr('game.cancelledBadge', 'CANCELLED'),
         color: '#94a3b8',
         bg: 'rgba(148, 163, 184, 0.15)',
         border: '#94a3b8',
@@ -247,19 +274,20 @@ export type FinishedMatchCopy = {
   note: string | null
 }
 
-export function selectFinishedMatchCopy(match: MatchLookupResponse): FinishedMatchCopy {
+export function selectFinishedMatchCopy(match: MatchLookupResponse, t?: TranslateFn): FinishedMatchCopy {
+  const tr = (key: string, defaultValue: string) => (t ? t(key, { defaultValue }) : defaultValue)
   if (match.status === 'ABORTED') {
     return {
-      headline: 'Match Cancelled',
+      headline: tr('game.matchCancelledTitle', 'Match Cancelled'),
       headlineColor: '#94a3b8',
-      note: 'Match cancelled — your stake has been refunded.',
+      note: tr('game.matchCancelledRefunded', 'Match cancelled — your stake has been refunded.'),
     }
   }
   if (match.status === 'VOIDED' || match.status === 'INTERRUPTED') {
     return {
-      headline: 'Match Cancelled',
+      headline: tr('game.matchCancelledTitle', 'Match Cancelled'),
       headlineColor: '#94a3b8',
-      note: 'Match ended early — your stake has been refunded.',
+      note: tr('game.matchEndedEarlyRefunded', 'Match ended early — your stake has been refunded.'),
     }
   }
   const outcome = match.result?.outcome ?? 'void'

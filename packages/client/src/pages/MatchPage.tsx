@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { getGameTitle, type GameModuleFactory, type MatchLookupResponse } from '@fugluck/shared'
 import MatchLoader from '../game-loader/MatchLoader'
 import { getClientGamePlugin } from '../games/registry'
@@ -23,6 +24,7 @@ export default function MatchPage({
   onFindNewOpponent,
   onPlayPractice,
 }: MatchPageProps) {
+  const { t } = useTranslation()
   const [viewState, setViewState] = useState<MatchPageViewState>({ kind: 'loading' })
   const [factory, setFactory] = useState<GameModuleFactory | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
@@ -203,7 +205,7 @@ export default function MatchPage({
   if (viewState.kind !== 'finished') return null
   const match = viewState.match
   const title = getGameTitle(match.gameId)
-  const { headline, headlineColor, note } = selectFinishedMatchCopy(match)
+  const { headline, headlineColor, note } = selectFinishedMatchCopy(match, t)
 
   return (
     <main className="ac-fullscreen-center" style={{ textAlign: 'center', padding: 'var(--space-6)' }}>

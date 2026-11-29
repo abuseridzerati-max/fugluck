@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   isCertifiedGame,
   TURN_BASED_PVP_GAME_IDS,
@@ -681,6 +682,7 @@ function ResolvedPanel({
   onLeave: () => void
 }) {
   const { you, opponent, outcome } = resolution
+  const { t } = useTranslation()
   const { user, refreshUser } = useAuth()
   const [showRematchConfirm, setShowRematchConfirm] = useState(false)
   const [faucetLoading, setFaucetLoading] = useState(false)
@@ -731,7 +733,7 @@ function ResolvedPanel({
       message = `${opponent.username} forfeited the match.`
     }
   } else {
-    const banner = selectResolvedBanner(resolution)
+    const banner = selectResolvedBanner(resolution, t)
     message = banner.message
     outcomeBadge = banner.badge
   }

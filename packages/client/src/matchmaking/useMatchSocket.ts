@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import type {
   ClientToServerEvents,
   CompetitionTemplate,
@@ -78,6 +79,9 @@ export type UseMatchSocketResult = {
 // outbound friend invite, accept-invite, or guest link. Connect on mount, act, disconnect
 // on unmount. Same lifecycle as before; mode only changes the first emit.
 export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: 'queue' }): UseMatchSocketResult {
+  const { t } = useTranslation()
+  const tRef = useRef(t)
+  tRef.current = t
   const socketRef = useRef<Socket<ServerToClientEvents, ClientToServerEvents> | null>(null)
   const intentionalDisconnectRef = useRef(false)
   const resolutionMatchIdRef = useRef<string | null>(null)
@@ -293,7 +297,7 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
       resolutionMatchIdRef.current = payload.matchId
       const unavailableReason =
         payload.outcome === 'void'
-          ? (payload.reason ?? 'Match cancelled.')
+          ? tRef.current('game.matchCancelledTitle', { defaultValue: 'Match Cancelled' })
           : 'Opponent left.'
       setRematchState(payload.canRematch ? { kind: 'idle' } : { kind: 'unavailable', reason: unavailableReason })
       setResolution(payload)
