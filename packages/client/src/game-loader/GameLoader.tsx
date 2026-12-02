@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import type { GameModule, GameModuleFactory, GameOverPayload } from '@fugluck/shared'
+import {
+  LEXIDUEL_GAME_ID,
+  PEAKGUESS_GAME_ID,
+  type GameModule,
+  type GameModuleFactory,
+  type GameOverPayload,
+} from '@fugluck/shared'
+import { LexiDuelPractice } from './LexiDuelPractice'
+import { PeakGuessPractice } from './PeakGuessPractice'
 
 type GameLoaderProps = {
   createModule: GameModuleFactory
@@ -13,12 +21,16 @@ type GameLoaderProps = {
 // listens for gameOver, and renders the actual results screen (with
 // navigation) itself — "back to lobby" is a host concern the module has no
 // way to perform through its fixed init/start/pause/destroy interface.
-export default function GameLoader({ createModule, gameTitle, onExit, onPlayMatch }: GameLoaderProps) {
+export default function GameLoader({ createModule, gameTitle, gameId, onExit, onPlayMatch }: GameLoaderProps) {
+  const isLexiDuel = gameId === LEXIDUEL_GAME_ID
+  const isPeakGuess = gameId === PEAKGUESS_GAME_ID
+  const isCustomPractice = isLexiDuel || isPeakGuess
   const containerRef = useRef<HTMLDivElement | null>(null)
   const moduleRef = useRef<GameModule | null>(null)
   const [result, setResult] = useState<GameOverPayload | null>(null)
 
   function mount() {
+    if (isCustomPractice) return
     const container = containerRef.current
     if (!container) return
     const mod = createModule()
@@ -94,7 +106,10 @@ export default function GameLoader({ createModule, gameTitle, onExit, onPlayMatc
         </button>
       </div>
 
-      <div ref={containerRef} className="ac-game-shell__stage" />
+      <div ref={containerRef} className="ac-game-shell__stage">
+        {isLexiDuel && <LexiDuelPractice onExit={onExit} onPlayMatch={onPlayMatch} />}
+        {isPeakGuess && <PeakGuessPractice onExit={onExit} onPlayMatch={onPlayMatch} />}
+      </div>
 
       {result && (
         <div

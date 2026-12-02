@@ -3,8 +3,14 @@ import { useTranslation } from 'react-i18next'
 import type {
   ClientToServerEvents,
   CompetitionTemplate,
+  LexiDuelEndedPayload,
+  LexiDuelErrorPayload,
+  LexiDuelStatePayload,
   MatchedPayload,
   MatchResolvedPayload,
+  PeakGuessEndedPayload,
+  PeakGuessErrorPayload,
+  PeakGuessStatePayload,
   RematchOfferedPayload,
   ServerToClientEvents,
   SubmitScorePayload,
@@ -61,11 +67,24 @@ export type UseMatchSocketResult = {
   turnMatchState: TurnMatchStatePayload | null
   turnMatchEnded: TurnMatchEndedPayload | null
   turnMatchError: TurnMatchErrorPayload | null
+  lexiduelState: LexiDuelStatePayload | null
+  lexiduelEnded: LexiDuelEndedPayload | null
+  lexiduelError: LexiDuelErrorPayload | null
+  lexiduelErrorNonce: number
+  peakguessState: PeakGuessStatePayload | null
+  peakguessEnded: PeakGuessEndedPayload | null
+  peakguessError: PeakGuessErrorPayload | null
   cancelCompetition: () => void
   submitScore: (payload: SubmitScorePayload) => void
   sendTurnMove: (matchId: string, move: Record<string, unknown>) => void
   resignTurnMatch: (matchId: string) => void
   syncTurnMatch: (matchId: string) => void
+  sendLexiDuelGuess: (matchId: string, guess: string) => void
+  forfeitLexiDuel: (matchId: string) => void
+  syncLexiDuel: (matchId: string) => void
+  sendPeakGuess: (matchId: string, roundIndex: number, guess: number) => void
+  forfeitPeakGuess: (matchId: string) => void
+  syncPeakGuess: (matchId: string) => void
   // Evidence-only, fire-and-forget — see PROGRESS.md's freeze-frame Known
   // Gaps entry. No-ops if there's no active match yet (nothing to report
   // against).
@@ -101,6 +120,13 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
   )
   const [turnMatchEnded, setTurnMatchEnded] = useState<TurnMatchEndedPayload | null>(null)
   const [turnMatchError, setTurnMatchError] = useState<TurnMatchErrorPayload | null>(null)
+  const [lexiduelState, setLexiduelState] = useState<LexiDuelStatePayload | null>(null)
+  const [lexiduelEnded, setLexiduelEnded] = useState<LexiDuelEndedPayload | null>(null)
+  const [lexiduelError, setLexiduelError] = useState<LexiDuelErrorPayload | null>(null)
+  const [lexiduelErrorNonce, setLexiduelErrorNonce] = useState(0)
+  const [peakguessState, setPeakguessState] = useState<PeakGuessStatePayload | null>(null)
+  const [peakguessEnded, setPeakguessEnded] = useState<PeakGuessEndedPayload | null>(null)
+  const [peakguessError, setPeakguessError] = useState<PeakGuessErrorPayload | null>(null)
 
   useEffect(() => {
     const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(API_URL, {
@@ -275,6 +301,12 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
       setTurnMatchState(null)
       setTurnMatchEnded(null)
       setTurnMatchError(null)
+      setLexiduelState(null)
+      setLexiduelEnded(null)
+      setLexiduelError(null)
+      setPeakguessState(null)
+      setPeakguessEnded(null)
+      setPeakguessError(null)
       resolutionMatchIdRef.current = null
       setMatch(payload)
     })
@@ -291,6 +323,35 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
 
     socket.on('turn_match:error', (payload) => {
       setTurnMatchError(payload)
+    })
+
+    socket.on('lexiduel:state', (payload) => {
+      setLexiduelError(null)
+      setLexiduelState(payload)
+    })
+
+    socket.on('lexiduel:ended', (payload) => {
+      setLexiduelEnded(payload)
+      setLexiduelState(payload.finalState)
+    })
+
+    socket.on('lexiduel:error', (payload) => {
+      setLexiduelError(payload)
+      setLexiduelErrorNonce((n) => n + 1)
+    })
+
+    socket.on('peakguess:state', (payload) => {
+      setPeakguessError(null)
+      setPeakguessState(payload)
+    })
+
+    socket.on('peakguess:ended', (payload) => {
+      setPeakguessEnded(payload)
+      setPeakguessState(payload.finalState)
+    })
+
+    socket.on('peakguess:error', (payload) => {
+      setPeakguessError(payload)
     })
 
     socket.on('matchResolved', (payload) => {
@@ -415,6 +476,30 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
     socketRef.current?.emit('turn_match:sync', { matchId })
   }, [])
 
+  const sendLexiDuelGuess = useCallback((matchId: string, guess: string) => {
+    socketRef.current?.emit('lexiduel:guess', { matchId, guess })
+  }, [])
+
+  const forfeitLexiDuel = useCallback((matchId: string) => {
+    socketRef.current?.emit('lexiduel:forfeit', { matchId })
+  }, [])
+
+  const syncLexiDuel = useCallback((matchId: string) => {
+    socketRef.current?.emit('lexiduel:sync', { matchId })
+  }, [])
+
+  const sendPeakGuess = useCallback((matchId: string, roundIndex: number, guess: number) => {
+    socketRef.current?.emit('peakguess:guess', { matchId, roundIndex, guess })
+  }, [])
+
+  const forfeitPeakGuess = useCallback((matchId: string) => {
+    socketRef.current?.emit('peakguess:forfeit', { matchId })
+  }, [])
+
+  const syncPeakGuess = useCallback((matchId: string) => {
+    socketRef.current?.emit('peakguess:sync', { matchId })
+  }, [])
+
   const reportVisibilityHidden = useCallback((matchId: string) => {
     socketRef.current?.emit('visibilityHidden', { matchId })
   }, [])
@@ -472,11 +557,24 @@ export function useMatchSocket(gameId: string, mode: MatchSocketMode = { kind: '
     turnMatchState,
     turnMatchEnded,
     turnMatchError,
+    lexiduelState,
+    lexiduelEnded,
+    lexiduelError,
+    lexiduelErrorNonce,
+    peakguessState,
+    peakguessEnded,
+    peakguessError,
     cancelCompetition,
     submitScore,
     sendTurnMove,
     resignTurnMatch,
     syncTurnMatch,
+    sendLexiDuelGuess,
+    forfeitLexiDuel,
+    syncLexiDuel,
+    sendPeakGuess,
+    forfeitPeakGuess,
+    syncPeakGuess,
     reportVisibilityHidden,
     requestRematch,
     declineRematch,

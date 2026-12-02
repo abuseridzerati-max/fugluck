@@ -29,6 +29,8 @@ const DEFAULT_CONTROLS_HINT: Record<string, string> = {
   'blitz-chess': 'Click / Tap a piece, then a highlighted square · 3+0 Blitz live PvP or seeded AI',
   'connect-4': 'Click / Tap a column, keys 1–7, or Arrows + Space · Connect 4 in a row to win',
   'checkers': 'Click / Drag a piece to move or jump · Mandatory captures & multi-jumps · 3+0 Blitz',
+  'lexiduel': 'Type or tap letters · 6 guesses · 90s server-seeded duel · Fewest guesses (then fastest solve) wins',
+  'peakguess': 'Slide, step, or type your numeric estimate · 5 rounds × 15s · Closest accuracy climbs to the summit',
 }
 
 export default function LaunchModal({

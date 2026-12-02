@@ -163,7 +163,15 @@ check(
   "checkers is marked PAID_COMPETITIVE_CANDIDATE",
   GAME_COMPETITION_ELIGIBILITY_REGISTRY["checkers"] === "PAID_COMPETITIVE_CANDIDATE",
 );
-check("Space Blaster, Cyber Hopper, Stack Tower, Seeded 2048 Blitz, Neon Snake, Minesweeper Sprint, Brick Breaker, Blitz Chess, Connect 4, and Checkers are the Level 3-certified games", Object.values(GAME_COMPETITION_CERTIFICATIONS).filter((entry) => entry.testGelCompetition === "LEVEL_3_CERTIFIED").length === 10);
+check(
+  "lexiduel is marked PAID_COMPETITIVE_CANDIDATE",
+  GAME_COMPETITION_ELIGIBILITY_REGISTRY["lexiduel"] === "PAID_COMPETITIVE_CANDIDATE",
+);
+check(
+  "peakguess is marked PAID_COMPETITIVE_CANDIDATE",
+  GAME_COMPETITION_ELIGIBILITY_REGISTRY["peakguess"] === "PAID_COMPETITIVE_CANDIDATE",
+);
+check("All 12 registered games (including LexiDuel and PeakGuess) are Level 3-certified", Object.values(GAME_COMPETITION_CERTIFICATIONS).filter((entry) => entry.testGelCompetition === "LEVEL_3_CERTIFIED").length === 12);
 
 // Strict invariant: NO game is marked PAID_COMPETITIVE_APPROVED in Phase 1
 const anyApproved = Object.values(GAME_COMPETITION_ELIGIBILITY_REGISTRY).some(

@@ -171,6 +171,8 @@ async function run() {
   check("getGameTitle resolves 'blitz-chess'", getGameTitle("blitz-chess") === "Blitz Chess");
   check("getGameTitle resolves 'connect-4'", getGameTitle("connect-4") === "Connect 4");
   check("getGameTitle resolves 'checkers'", getGameTitle("checkers") === "Checkers");
+  check("getGameTitle resolves 'lexiduel'", getGameTitle("lexiduel") === "LexiDuel");
+  check("getGameTitle resolves 'peakguess'", getGameTitle("peakguess") === "PeakGuess");
   check("getGameTitle falls back to gameId for unknown id", getGameTitle("unknown-game") === "unknown-game");
 
   // 9. Wallet Transaction History Label Mapping & Isolation
@@ -206,8 +208,8 @@ async function run() {
   check("Wallet history sorts newest first", userAHistory[0].id === "e2" && userAHistory[1].id === "e1");
 
   // 11. Catalog Active Categories & Search Filtering
-  check("Catalog navFilters has exactly 5 active categories (no empty falling-block, hot, or quiz)", navFilters.length === 5 && !navFilters.some((f) => (f.engine as string) === "falling-block" || (f.engine as string) === "hot" || (f.engine as string) === "quiz"));
-  check("Active games contains 10 canonical certified playable games", activeGames.length === 10);
+  check("Catalog navFilters has exactly 6 active categories (no empty falling-block, hot, or quiz)", navFilters.length === 6 && !navFilters.some((f) => (f.engine as string) === "falling-block" || (f.engine as string) === "hot" || (f.engine as string) === "quiz"));
+  check("Active games contains 12 canonical playable games", activeGames.length === 12);
 
   function searchGames(query: string) {
     const q = query.trim().toLowerCase();

@@ -44,6 +44,8 @@ import {
   setOnQueueChange,
 } from "./queue";
 import { socketAuthMiddleware, guardSocketSession, type MatchmakingSocket, type MatchmakingSocketData } from "./socketAuth";
+import { lexiduelPvpRuntime } from "./lexiduelPvp";
+import { peakguessPvpRuntime } from "./peakguessPvp";
 import { turnBasedPvpRuntime } from "./turnBasedPvp";
 
 import { checkSocketRateLimit } from "../utils/rateLimiter";
@@ -84,6 +86,8 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
   io.close = (...args: Parameters<typeof io.close>) => {
     authority.close();
     turnBasedPvpRuntime.close();
+    lexiduelPvpRuntime.close();
+    peakguessPvpRuntime.close();
     clearAllSeeks();
     clearAllActiveMatchTimers();
     return closeSockets(...args);
@@ -91,11 +95,15 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
   io.engine.on('close', () => {
     authority.close();
     turnBasedPvpRuntime.close();
+    lexiduelPvpRuntime.close();
+    peakguessPvpRuntime.close();
     clearAllActiveMatchTimers();
   });
   httpServer.once('close', () => {
     authority.close();
     turnBasedPvpRuntime.close();
+    lexiduelPvpRuntime.close();
+    peakguessPvpRuntime.close();
     clearAllActiveMatchTimers();
   });
   io.use(socketAuthMiddleware);
@@ -333,6 +341,42 @@ export function attachMatchmaking(httpServer: HttpServer, _opts?: { clientOrigin
     socket.on("turn_match:sync", (payload) => {
       if (!checkSocketRateLimit(socket.id, "turn_match:sync", 10, 10_000)) return;
       turnBasedPvpRuntime.handleSync(socket, payload);
+    });
+
+    socket.on("lexiduel:guess", (payload) => {
+      if (!checkSocketRateLimit(socket.id, "lexiduel:guess", 20, 5_000)) return;
+      if (payload && typeof payload.matchId === "string") {
+        markMatchPlayerPresent(payload.matchId, socket.data.userId);
+      }
+      lexiduelPvpRuntime.handleGuess(socket, payload);
+    });
+
+    socket.on("lexiduel:forfeit", (payload) => {
+      if (!checkSocketRateLimit(socket.id, "lexiduel:forfeit", 4, 10_000)) return;
+      lexiduelPvpRuntime.handleForfeit(socket, payload);
+    });
+
+    socket.on("lexiduel:sync", (payload) => {
+      if (!checkSocketRateLimit(socket.id, "lexiduel:sync", 10, 10_000)) return;
+      lexiduelPvpRuntime.handleSync(socket, payload);
+    });
+
+    socket.on("peakguess:guess", (payload) => {
+      if (!checkSocketRateLimit(socket.id, "peakguess:guess", 20, 5_000)) return;
+      if (payload && typeof payload.matchId === "string") {
+        markMatchPlayerPresent(payload.matchId, socket.data.userId);
+      }
+      peakguessPvpRuntime.handleGuess(socket, payload);
+    });
+
+    socket.on("peakguess:forfeit", (payload) => {
+      if (!checkSocketRateLimit(socket.id, "peakguess:forfeit", 4, 10_000)) return;
+      peakguessPvpRuntime.handleForfeit(socket, payload);
+    });
+
+    socket.on("peakguess:sync", (payload) => {
+      if (!checkSocketRateLimit(socket.id, "peakguess:sync", 10, 10_000)) return;
+      peakguessPvpRuntime.handleSync(socket, payload);
     });
 
     // Evidence only — no match state or outcome impact. See PROGRESS.md's

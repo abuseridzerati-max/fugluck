@@ -255,6 +255,72 @@ const ARTWORK_BY_KEY: Readonly<Record<string, () => ReactNode>> = {
       <path d="M135 110l-1-8 4 3 3.5-5 3.5 5 4-3-1 8h-13z" fill="#facc15" />
     </svg>
   ),
+
+  'lexiduel': () => (
+    <svg viewBox="0 0 320 180" fill="none" className="ac-game-art" aria-hidden="true">
+      <rect width="320" height="180" fill="#070a10" />
+      <radialGradient id="ld-glow" cx="50%" cy="45%" r="58%">
+        <stop offset="0%" stopColor="#06b6d4" stopOpacity="0.22" />
+        <stop offset="100%" stopColor="#070a10" stopOpacity="0" />
+      </radialGradient>
+      <rect width="320" height="180" fill="url(#ld-glow)" />
+      <rect x="44" y="20" width="232" height="140" rx="12" fill="#0d1422" stroke="#06b6d4" strokeOpacity="0.45" strokeWidth="1.75" />
+      {/* Row 1: S P A R K */}
+      <rect x="58" y="34" width="36" height="34" rx="6" fill="#141d2e" stroke="#24324c" strokeWidth="1.5" />
+      <text x="76" y="57" textAnchor="middle" fill="#64748b" fontFamily="monospace" fontWeight="bold" fontSize="18">S</text>
+      <rect x="100" y="34" width="36" height="34" rx="6" fill="#f97316" stroke="#fdba74" strokeWidth="1.5" />
+      <text x="118" y="57" textAnchor="middle" fill="#1c0a02" fontFamily="monospace" fontWeight="bold" fontSize="18">P</text>
+      <rect x="142" y="34" width="36" height="34" rx="6" fill="#141d2e" stroke="#24324c" strokeWidth="1.5" />
+      <text x="160" y="57" textAnchor="middle" fill="#64748b" fontFamily="monospace" fontWeight="bold" fontSize="18">A</text>
+      <rect x="184" y="34" width="36" height="34" rx="6" fill="#06b6d4" stroke="#67e8f9" strokeWidth="1.5" />
+      <text x="202" y="57" textAnchor="middle" fill="#03151e" fontFamily="monospace" fontWeight="bold" fontSize="18">R</text>
+      <rect x="226" y="34" width="36" height="34" rx="6" fill="#141d2e" stroke="#24324c" strokeWidth="1.5" />
+      <text x="244" y="57" textAnchor="middle" fill="#64748b" fontFamily="monospace" fontWeight="bold" fontSize="18">K</text>
+      {/* Row 2: P R I Z E (all cyan exact) */}
+      <rect x="58" y="76" width="36" height="34" rx="6" fill="#06b6d4" stroke="#67e8f9" strokeWidth="1.75" />
+      <text x="76" y="99" textAnchor="middle" fill="#03151e" fontFamily="monospace" fontWeight="bold" fontSize="18">P</text>
+      <rect x="100" y="76" width="36" height="34" rx="6" fill="#06b6d4" stroke="#67e8f9" strokeWidth="1.75" />
+      <text x="118" y="99" textAnchor="middle" fill="#03151e" fontFamily="monospace" fontWeight="bold" fontSize="18">R</text>
+      <rect x="142" y="76" width="36" height="34" rx="6" fill="#06b6d4" stroke="#67e8f9" strokeWidth="1.75" />
+      <text x="160" y="99" textAnchor="middle" fill="#03151e" fontFamily="monospace" fontWeight="bold" fontSize="18">I</text>
+      <rect x="184" y="76" width="36" height="34" rx="6" fill="#06b6d4" stroke="#67e8f9" strokeWidth="1.75" />
+      <text x="202" y="99" textAnchor="middle" fill="#03151e" fontFamily="monospace" fontWeight="bold" fontSize="18">Z</text>
+      <rect x="226" y="76" width="36" height="34" rx="6" fill="#06b6d4" stroke="#67e8f9" strokeWidth="1.75" />
+      <text x="244" y="99" textAnchor="middle" fill="#03151e" fontFamily="monospace" fontWeight="bold" fontSize="18">E</text>
+      {/* Mini timer pill & opponent indicator */}
+      <rect x="118" y="122" width="84" height="24" rx="12" fill="#151d2e" stroke="#22d3ee" strokeOpacity="0.6" strokeWidth="1.2" />
+      <text x="160" y="138" textAnchor="middle" fill="#67e8f9" fontFamily="monospace" fontWeight="bold" fontSize="12">1v1 · 90s</text>
+    </svg>
+  ),
+
+  'peakguess': () => (
+    <svg viewBox="0 0 320 180" fill="none" className="ac-game-art" aria-hidden="true">
+      <rect width="320" height="180" fill="#070a10" />
+      <radialGradient id="pg-sky" cx="50%" cy="22%" r="65%">
+        <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.24" />
+        <stop offset="100%" stopColor="#070a10" stopOpacity="0" />
+      </radialGradient>
+      <rect width="320" height="180" fill="url(#pg-sky)" />
+      {/* Distant alpine ridges */}
+      <path d="M0 148 L56 96 L108 124 L168 48 L224 114 L268 78 L320 132 L320 180 L0 180 Z" fill="#0d1626" stroke="#1e3250" strokeWidth="1.5" />
+      {/* Foreground summit peak */}
+      <path d="M24 166 L104 86 L160 124 L214 54 L296 166 Z" fill="#122136" stroke="#38bdf8" strokeOpacity="0.55" strokeWidth="1.75" />
+      {/* Snow cap */}
+      <path d="M214 54 L194 80 L206 76 L214 84 L224 75 L234 80 Z" fill="#e0f2fe" />
+      {/* Summit flag */}
+      <path d="M214 54 V30" stroke="#f59e0b" strokeWidth="2.5" strokeLinecap="round" />
+      <path d="M214 31 L236 38 L214 45 Z" fill="#10b981" />
+      {/* Altitude gauge scale on left */}
+      <rect x="24" y="24" width="12" height="114" rx="6" fill="#0b1220" stroke="#22324d" strokeWidth="1.5" />
+      <rect x="26" y="54" width="8" height="82" rx="4" fill="#10b981" />
+      <circle cx="30" cy="54" r="5" fill="#f8fafc" stroke="#38bdf8" strokeWidth="2" />
+      {/* Altitude badge */}
+      <rect x="46" y="24" width="96" height="26" rx="13" fill="#0e1728" stroke="#38bdf8" strokeOpacity="0.55" strokeWidth="1.2" />
+      <text x="94" y="41" textAnchor="middle" fill="#7dd3fc" fontFamily="monospace" fontWeight="bold" fontSize="11">▲ 8,849 m</text>
+      <rect x="46" y="138" width="94" height="22" rx="11" fill="#0e1728" stroke="#10b981" strokeOpacity="0.55" strokeWidth="1.2" />
+      <text x="93" y="153" textAnchor="middle" fill="#6ee7b7" fontFamily="monospace" fontWeight="bold" fontSize="11">5 RDS · 15s</text>
+    </svg>
+  ),
 }
 
 export default function GameArtwork({ gameId, thumbnailKey }: GameArtworkProps) {

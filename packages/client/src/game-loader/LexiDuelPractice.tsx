@@ -1,0 +1,245 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  LEXIDUEL_DURATION_MS,
+  LEXIDUEL_MAX_GUESSES,
+  LEXIDUEL_WORD_LENGTH,
+  type LexiDuelPracticeState,
+} from '@fugluck/shared'
+import { apiFetch, ApiError } from '../lib/api'
+import { LexiDuelBoard } from './LexiDuelBoard'
+import { formatSolveSeconds } from './lexiduelFormat'
+
+type LexiDuelPracticeProps = {
+  onExit: () => void
+  onPlayMatch?: () => void
+}
+
+export function LexiDuelPractice({ onExit, onPlayMatch }: LexiDuelPracticeProps) {
+  const { t } = useTranslation()
+  const [state, setState] = useState<LexiDuelPracticeState | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [guessError, setGuessError] = useState<string | null>(null)
+  const [errorNonce, setErrorNonce] = useState(0)
+  const [displayRemainingMs, setDisplayRemainingMs] = useState(LEXIDUEL_DURATION_MS)
+  const anchorRef = useRef<{ remainingMs: number; localTimeMs: number }>({
+    remainingMs: LEXIDUEL_DURATION_MS,
+    localTimeMs: Date.now(),
+  })
+  const timeoutRequestedRef = useRef<string | null>(null)
+
+  const startRound = useCallback(async () => {
+    setLoading(true)
+    setLoadError(null)
+    setGuessError(null)
+    timeoutRequestedRef.current = null
+    try {
+      const res = await apiFetch<{ state: LexiDuelPracticeState }>('/api/lexiduel/practice/start', {
+        method: 'POST',
+        body: JSON.stringify({ locale: 'en' }),
+      })
+      anchorRef.current = { remainingMs: res.state.remainingMs, localTimeMs: Date.now() }
+      setDisplayRemainingMs(res.state.remainingMs)
+      setState(res.state)
+    } catch (err) {
+      setLoadError(err instanceof ApiError ? err.message : 'Could not start LexiDuel practice round.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void startRound()
+  }, [startRound])
+
+  useEffect(() => {
+    if (!state || state.ended) return
+    const id = window.setInterval(() => {
+      const elapsed = Date.now() - anchorRef.current.localTimeMs
+      const rem = Math.max(0, anchorRef.current.remainingMs - elapsed)
+      setDisplayRemainingMs(rem)
+      if (rem === 0 && timeoutRequestedRef.current !== state.sessionId) {
+        timeoutRequestedRef.current = state.sessionId
+        void apiFetch<{ state: LexiDuelPracticeState }>('/api/lexiduel/practice/timeout', {
+          method: 'POST',
+          body: JSON.stringify({ sessionId: state.sessionId }),
+        })
+          .then((res) => setState(res.state))
+          .catch(() => {})
+      }
+    }, 100)
+    return () => window.clearInterval(id)
+  }, [state])
+
+  const handleSubmitGuess = useCallback(
+    async (guess: string) => {
+      if (!state || state.ended || submitting) return
+      setSubmitting(true)
+      setGuessError(null)
+      try {
+        const res = await apiFetch<{ state: LexiDuelPracticeState }>('/api/lexiduel/practice/guess', {
+          method: 'POST',
+          body: JSON.stringify({ sessionId: state.sessionId, guess }),
+        })
+        anchorRef.current = { remainingMs: res.state.remainingMs, localTimeMs: Date.now() }
+        setDisplayRemainingMs(res.state.remainingMs)
+        setState(res.state)
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.message : 'Could not submit guess.'
+        setGuessError(msg)
+        setErrorNonce((n) => n + 1)
+      } finally {
+        setSubmitting(false)
+      }
+    },
+    [state, submitting],
+  )
+
+  if (loading && !state) {
+    return (
+      <div className="ld-root" style={{ justifyContent: 'center' }}>
+        <div className="ac-panel" style={{ textAlign: 'center', maxWidth: 360, width: '100%' }}>
+          <h2 style={{ margin: '0 0 var(--space-2)' }}>LexiDuel</h2>
+          <p className="ac-text-muted" style={{ margin: 0 }}>
+            {t('common.loading', { defaultValue: 'Loading…' })}
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  if (loadError || !state) {
+    return (
+      <div className="ld-root" style={{ justifyContent: 'center' }}>
+        <div className="ac-panel" style={{ textAlign: 'center', maxWidth: 400, width: '100%' }}>
+          <h2 style={{ margin: '0 0 var(--space-2)' }}>LexiDuel</h2>
+          <p className="ac-text-muted" style={{ margin: '0 0 var(--space-4)' }}>
+            {loadError ?? 'Unable to load practice session.'}
+          </p>
+          <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'center' }}>
+            <button type="button" className="ac-btn ac-btn--primary" onClick={() => void startRound()}>
+              {t('competition.retry', { defaultValue: 'Retry' })}
+            </button>
+            <button type="button" className="ac-btn ac-btn--ghost" onClick={onExit}>
+              {t('common.back', { defaultValue: 'Back' })}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <LexiDuelBoard
+        wordLength={state.wordLength || LEXIDUEL_WORD_LENGTH}
+        maxGuesses={state.maxGuesses || LEXIDUEL_MAX_GUESSES}
+        guesses={state.guesses}
+        status={state.status}
+        solveTimeMs={state.solveTimeMs}
+        remainingMs={displayRemainingMs}
+        ended={state.ended}
+        submitting={submitting}
+        errorNotice={guessError}
+        errorNonce={errorNonce}
+        yourLabel={t('lexiduel.youLabel', { defaultValue: 'You' })}
+        onSubmitGuess={(g) => void handleSubmitGuess(g)}
+        footerRight={
+          <button
+            type="button"
+            className="ac-btn ac-btn--ghost ac-btn--sm"
+            onClick={() => void startRound()}
+          >
+            {t('lexiduel.newWordBtn', { defaultValue: 'New Word' })}
+          </button>
+        }
+      />
+
+      {state.ended && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 'var(--space-4)',
+            background: 'rgba(7, 10, 16, 0.84)',
+            backdropFilter: 'blur(6px)',
+            zIndex: 10,
+          }}
+        >
+          <div className="ld-result-card">
+            <div
+              className="ac-badge"
+              style={{
+                background:
+                  state.status === 'solved' ? 'rgba(6, 182, 212, 0.16)' : 'rgba(249, 115, 22, 0.16)',
+                border:
+                  state.status === 'solved'
+                    ? '1px solid rgba(34, 211, 238, 0.5)'
+                    : '1px solid rgba(249, 115, 22, 0.5)',
+                color: state.status === 'solved' ? '#67e8f9' : '#fdba74',
+                marginBottom: 'var(--space-2)',
+              }}
+            >
+              {state.status === 'solved'
+                ? t('lexiduel.practiceSolved', { defaultValue: 'WORD SOLVED' })
+                : state.status === 'timeout'
+                  ? t('lexiduel.timeUp', { defaultValue: 'TIME UP' })
+                  : t('lexiduel.outOfGuesses', { defaultValue: 'OUT OF GUESSES' })}
+            </div>
+
+            <h2 style={{ margin: '0 0 var(--space-1)', fontSize: 'var(--font-size-xl)' }}>
+              {state.status === 'solved'
+                ? t('lexiduel.solvedSummary', {
+                    guesses: state.guesses.length,
+                    time: formatSolveSeconds(state.solveTimeMs),
+                    defaultValue: `Solved in ${state.guesses.length}/6 · ${formatSolveSeconds(state.solveTimeMs)}`,
+                  })
+                : t('lexiduel.letterScoreSummary', {
+                    score: state.letterScore,
+                    defaultValue: `Letter Score: ${state.letterScore}`,
+                  })}
+            </h2>
+
+            {state.solutionWord && (
+              <div>
+                <div className="ac-text-muted" style={{ fontSize: 'var(--font-size-xs)', marginTop: 'var(--space-2)' }}>
+                  {t('lexiduel.targetWordLabel', { defaultValue: 'Hidden Word' })}
+                </div>
+                <div className="ld-solution-pill" data-testid="lexiduel-solution">
+                  {Array.from(state.solutionWord).map((ch, idx) => (
+                    <span key={idx} className="ld-solution-char">
+                      {ch}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', marginTop: 'var(--space-4)' }}>
+              <button
+                type="button"
+                className="ac-btn ac-btn--primary"
+                onClick={() => void startRound()}
+              >
+                {t('lexiduel.playAgainBtn', { defaultValue: 'Play Another Word' })}
+              </button>
+              {onPlayMatch && (
+                <button type="button" className="ac-btn ac-btn--secondary" onClick={onPlayMatch}>
+                  {t('lexiduel.find1v1Btn', { defaultValue: 'Find 1v1 Opponent' })}
+                </button>
+              )}
+              <button type="button" className="ac-btn ac-btn--ghost" onClick={onExit}>
+                {t('common.back', { defaultValue: 'Back' })}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}

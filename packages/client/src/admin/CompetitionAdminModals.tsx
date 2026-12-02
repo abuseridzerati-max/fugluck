@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react'
-import { GAME_MANIFESTS } from '@fugluck/shared'
+import { GAME_COMPETITION_CERTIFICATIONS, GAME_MANIFESTS } from '@fugluck/shared'
 import type {
   CompetitionTemplateAdmin,
   CompetitionInstanceAdminDetail,
 } from './adminTypes'
 
 const ELIGIBLE_GAMES = GAME_MANIFESTS.map((m) => ({ id: m.id, name: m.title }))
+const defaultAuthorityVersionFor = (id: string) =>
+  GAME_COMPETITION_CERTIFICATIONS[id]?.authorityVersion ?? '1.0.0'
 
 function formatGEL(minor: number): string {
   return `TEST ₾${(minor / 100).toFixed(2)}`
@@ -100,7 +102,7 @@ export function CreateTemplateModal({
   const [capacity, setCapacity] = useState(2)
   const [entryFeeGel, setEntryFeeGel] = useState('5.00')
   const [prize1Gel, setPrize1Gel] = useState('9.00')
-  const [rulesVersion, setRulesVersion] = useState('1.0.0')
+  const [rulesVersion, setRulesVersion] = useState(() => defaultAuthorityVersionFor(ELIGIBLE_GAMES[0].id))
   const [jurisdiction, setJurisdiction] = useState('GE')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -174,7 +176,11 @@ export function CreateTemplateModal({
             <select
               style={inputStyle}
               value={gameId}
-              onChange={(e) => setGameId(e.target.value)}
+              onChange={(e) => {
+                const nextId = e.target.value
+                setGameId(nextId)
+                setRulesVersion(defaultAuthorityVersionFor(nextId))
+              }}
             >
               {ELIGIBLE_GAMES.map((g) => (
                 <option key={g.id} value={g.id}>

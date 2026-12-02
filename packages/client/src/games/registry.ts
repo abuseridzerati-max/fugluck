@@ -54,6 +54,12 @@ export const CLIENT_GAME_PLUGINS: Readonly<Record<string, ClientGamePlugin>> = {
   "checkers": defineModulePlugin("checkers", () => import("@fugluck/games/checkers"), {
     competitionControlsKey: "competition.checkersControls",
   }),
+  "lexiduel": defineModulePlugin("lexiduel", () => import("@fugluck/games/lexiduel"), {
+    competitionControlsKey: "competition.lexiduelControls",
+  }),
+  "peakguess": defineModulePlugin("peakguess", () => import("@fugluck/games/peakguess"), {
+    competitionControlsKey: "competition.peakguessControls",
+  }),
 };
 
 export const CLIENT_GAME_PLUGIN_LIST: readonly ClientGamePlugin[] = GAME_MANIFESTS.map((manifest) => {

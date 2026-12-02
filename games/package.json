@@ -62,6 +62,14 @@
     "./checkers": {
       "import": "./checkers/index.ts",
       "default": "./checkers/index.ts"
+    },
+    "./lexiduel": {
+      "import": "./lexiduel/index.ts",
+      "default": "./lexiduel/index.ts"
+    },
+    "./peakguess": {
+      "import": "./peakguess/index.ts",
+      "default": "./peakguess/index.ts"
     }
   },
   "dependencies": {

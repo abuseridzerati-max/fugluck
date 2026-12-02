@@ -2,12 +2,16 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'rea
 import { useTranslation } from 'react-i18next'
 import {
   isCertifiedGame,
+  LEXIDUEL_GAME_ID,
+  PEAKGUESS_GAME_ID,
   TURN_BASED_PVP_GAME_IDS,
   type GameModule,
   type GameModuleFactory,
   type GameOverPayload,
+  type LexiDuelEndedPayload,
   type MatchedPayload,
   type MatchResolvedPayload,
+  type PeakGuessEndedPayload,
   type PlayerResult,
 } from '@fugluck/shared'
 import { useAuth } from '../auth/AuthContext'
@@ -16,6 +20,10 @@ import { useMatchSocket, type MatchSocketMode, type QueueEndedNotice, type Remat
 import { selectResolvedBanner } from '../matchmaking/matchRouteState'
 import { apiFetch } from '../lib/api'
 import { AuthorityCompetition } from './AuthorityCompetition'
+import { formatSolveSeconds } from './lexiduelFormat'
+import { LexiDuelMatch } from './LexiDuelMatch'
+import { formatTotalSeconds } from './peakguessFormat'
+import { PeakGuessMatch } from './PeakGuessMatch'
 import { TurnBasedPvpMatch } from './TurnBasedPvpMatch'
 
 const TURN_BASED_PVP_GAMES = new Set<string>(TURN_BASED_PVP_GAME_IDS)
@@ -100,11 +108,24 @@ function LegacyMatchLoader({
     turnMatchState,
     turnMatchEnded,
     turnMatchError,
+    lexiduelState,
+    lexiduelEnded,
+    lexiduelError,
+    lexiduelErrorNonce,
+    peakguessState,
+    peakguessEnded,
+    peakguessError,
     cancelCompetition,
     submitScore,
     sendTurnMove,
     resignTurnMatch,
     syncTurnMatch,
+    sendLexiDuelGuess,
+    forfeitLexiDuel,
+    syncLexiDuel,
+    sendPeakGuess,
+    forfeitPeakGuess,
+    syncPeakGuess,
     reportVisibilityHidden,
     requestRematch,
     declineRematch,
@@ -173,7 +194,7 @@ function LegacyMatchLoader({
 
     if (phase.count <= 0) {
       const matchInfo = phase.match
-      if (TURN_BASED_PVP_GAMES.has(gameId)) {
+      if (TURN_BASED_PVP_GAMES.has(gameId) || gameId === LEXIDUEL_GAME_ID || gameId === PEAKGUESS_GAME_ID) {
         setPhase({ kind: 'playing', match: matchInfo })
         return
       }
@@ -322,6 +343,31 @@ function LegacyMatchLoader({
             onSendMove={sendTurnMove}
             onResign={resignTurnMatch}
             onSync={syncTurnMatch}
+          />
+        )}
+
+        {phase.kind === 'playing' && gameId === LEXIDUEL_GAME_ID && (
+          <LexiDuelMatch
+            match={phase.match}
+            state={lexiduelState}
+            ended={lexiduelEnded}
+            error={lexiduelError}
+            errorNonce={lexiduelErrorNonce}
+            onSubmitGuess={sendLexiDuelGuess}
+            onForfeit={forfeitLexiDuel}
+            onSync={syncLexiDuel}
+          />
+        )}
+
+        {phase.kind === 'playing' && gameId === PEAKGUESS_GAME_ID && (
+          <PeakGuessMatch
+            match={phase.match}
+            state={peakguessState}
+            ended={peakguessEnded}
+            error={peakguessError}
+            onSubmitGuess={sendPeakGuess}
+            onForfeit={forfeitPeakGuess}
+            onSync={syncPeakGuess}
           />
         )}
 
@@ -540,6 +586,8 @@ function LegacyMatchLoader({
             rematchState={rematchState}
             matchMode={matchMode}
             gameTitle={gameTitle}
+            lexiduelEnded={gameId === LEXIDUEL_GAME_ID ? lexiduelEnded : null}
+            peakguessEnded={gameId === PEAKGUESS_GAME_ID ? peakguessEnded : null}
             onRematch={requestRematch}
             onDeclineRematch={declineRematch}
             onFindNewOpponent={onFindNewOpponent}
@@ -665,6 +713,8 @@ function ResolvedPanel({
   rematchState,
   matchMode,
   gameTitle,
+  lexiduelEnded,
+  peakguessEnded,
   onRematch,
   onDeclineRematch,
   onFindNewOpponent,
@@ -675,6 +725,8 @@ function ResolvedPanel({
   rematchState: RematchState
   matchMode?: MatchSocketMode
   gameTitle?: string
+  lexiduelEnded?: LexiDuelEndedPayload | null
+  peakguessEnded?: PeakGuessEndedPayload | null
   onRematch: () => void
   onDeclineRematch: () => void
   onFindNewOpponent?: () => void
@@ -837,21 +889,122 @@ function ResolvedPanel({
           </div>
         )}
 
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 'var(--space-4)',
-            background: 'var(--color-surface-raised)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 'var(--radius-md)',
-            padding: 'var(--space-4)',
-            marginBottom: 'var(--space-5)',
-          }}
-        >
-          <ScoreColumn label="You" result={you} isWinner={outcome === 'win'} />
-          <ScoreColumn label={opponent.username} result={opponent} isWinner={outcome === 'loss'} />
-        </div>
+        {lexiduelEnded ? (
+          <div style={{ marginBottom: 'var(--space-5)' }}>
+            <div className="ac-text-muted" style={{ fontSize: 'var(--font-size-xs)', marginBottom: 4 }}>
+              {t('lexiduel.targetWordLabel', { defaultValue: 'Hidden Word' })}
+            </div>
+            <div className="ld-solution-pill" data-testid="lexiduel-match-solution">
+              {Array.from(lexiduelEnded.solutionWord).map((ch, idx) => (
+                <span key={idx} className="ld-solution-char">
+                  {ch}
+                </span>
+              ))}
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 'var(--space-3)',
+                background: 'var(--color-surface-raised)',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-md)',
+                padding: 'var(--space-4)',
+                marginTop: 'var(--space-3)',
+              }}
+            >
+              {(() => {
+                const yourSeat = lexiduelEnded.finalState.yourSeat
+                const yourSummary = yourSeat === 'p1' ? lexiduelEnded.p1 : lexiduelEnded.p2
+                const oppSummary = yourSeat === 'p1' ? lexiduelEnded.p2 : lexiduelEnded.p1
+                return (
+                  <>
+                    <div>
+                      <div className="ac-text-muted" style={{ fontSize: 'var(--font-size-xs)' }}>You</div>
+                      <div style={{ fontWeight: 700, fontSize: 'var(--font-size-md)', color: outcome === 'win' ? '#22d3ee' : undefined }}>
+                        {yourSummary.solved
+                          ? `${yourSummary.guessesUsed}/6 · ${formatSolveSeconds(yourSummary.solveTimeMs)}`
+                          : `Score ${yourSummary.letterScore}`}
+                      </div>
+                      <div className="ac-text-muted" style={{ fontSize: '11px' }}>
+                        {yourSummary.solved ? 'Solved' : `${yourSummary.guessesUsed}/6 guesses`}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="ac-text-muted" style={{ fontSize: 'var(--font-size-xs)' }}>{oppSummary.username}</div>
+                      <div style={{ fontWeight: 700, fontSize: 'var(--font-size-md)', color: outcome === 'loss' ? '#22d3ee' : undefined }}>
+                        {oppSummary.solved
+                          ? `${oppSummary.guessesUsed}/6 · ${formatSolveSeconds(oppSummary.solveTimeMs)}`
+                          : `Score ${oppSummary.letterScore}`}
+                      </div>
+                      <div className="ac-text-muted" style={{ fontSize: '11px' }}>
+                        {oppSummary.solved ? 'Solved' : `${oppSummary.guessesUsed}/6 guesses`}
+                      </div>
+                    </div>
+                  </>
+                )
+              })()}
+            </div>
+          </div>
+        ) : peakguessEnded ? (
+          <div style={{ marginBottom: 'var(--space-5)' }} data-testid="peakguess-match-summary">
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 'var(--space-3)',
+                background: 'var(--color-surface-raised)',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-md)',
+                padding: 'var(--space-4)',
+              }}
+            >
+              {(() => {
+                const yourSeat = peakguessEnded.finalState.yourSeat
+                const yourSummary = yourSeat === 'p1' ? peakguessEnded.p1 : peakguessEnded.p2
+                const oppSummary = yourSeat === 'p1' ? peakguessEnded.p2 : peakguessEnded.p1
+                return (
+                  <>
+                    <div>
+                      <div className="ac-text-muted" style={{ fontSize: 'var(--font-size-xs)' }}>You</div>
+                      <div style={{ fontWeight: 700, fontSize: 'var(--font-size-xl)', fontFamily: 'var(--font-mono)', color: outcome === 'win' ? '#34d399' : undefined }}>
+                        {yourSummary.totalScore.toLocaleString()} pts
+                      </div>
+                      <div className="ac-text-muted" style={{ fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+                        ▲ {yourSummary.altitudeMeters.toLocaleString()}m · {formatTotalSeconds(yourSummary.totalResponseMs)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="ac-text-muted" style={{ fontSize: 'var(--font-size-xs)' }}>{oppSummary.username}</div>
+                      <div style={{ fontWeight: 700, fontSize: 'var(--font-size-xl)', fontFamily: 'var(--font-mono)', color: outcome === 'loss' ? '#34d399' : undefined }}>
+                        {oppSummary.totalScore.toLocaleString()} pts
+                      </div>
+                      <div className="ac-text-muted" style={{ fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+                        ▲ {oppSummary.altitudeMeters.toLocaleString()}m · {formatTotalSeconds(oppSummary.totalResponseMs)}
+                      </div>
+                    </div>
+                  </>
+                )
+              })()}
+            </div>
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 'var(--space-4)',
+              background: 'var(--color-surface-raised)',
+              border: '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-md)',
+              padding: 'var(--space-4)',
+              marginBottom: 'var(--space-5)',
+            }}
+          >
+            <ScoreColumn label="You" result={you} isWinner={outcome === 'win'} />
+            <ScoreColumn label={opponent.username} result={opponent} isWinner={outcome === 'loss'} />
+          </div>
+        )}
 
         <RematchControls
           canRematch={resolution.canRematch}

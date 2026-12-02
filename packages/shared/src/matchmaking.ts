@@ -1,4 +1,21 @@
 import type { AuthorityBinding, AuthorityControls, AuthoritySnapshot, AuthorityOutcome } from './authority';
+import type {
+  LexiDuelEndedPayload,
+  LexiDuelErrorPayload,
+  LexiDuelForfeitPayload,
+  LexiDuelGuessPayload,
+  LexiDuelStatePayload,
+  LexiDuelSyncPayload,
+} from './games/lexiduel';
+import type {
+  PeakGuessEndedPayload,
+  PeakGuessErrorPayload,
+  PeakGuessForfeitPayload,
+  PeakGuessGuessPayload,
+  PeakGuessRoundResultPayload,
+  PeakGuessStatePayload,
+  PeakGuessSyncPayload,
+} from './games/peakguess';
 // Wire protocol for casual matchmaking. TEST GEL prize competitions use the
 // separate durable competition and authority protocol.
 export type JoinQueuePayload = {
@@ -279,6 +296,12 @@ export interface ClientToServerEvents {
   "turn_match:move": (payload: TurnMatchMovePayload) => void;
   "turn_match:resign": (payload: TurnMatchResignPayload) => void;
   "turn_match:sync": (payload: { matchId: string }) => void;
+  "lexiduel:guess": (payload: LexiDuelGuessPayload) => void;
+  "lexiduel:sync": (payload: LexiDuelSyncPayload) => void;
+  "lexiduel:forfeit": (payload: LexiDuelForfeitPayload) => void;
+  "peakguess:guess": (payload: PeakGuessGuessPayload) => void;
+  "peakguess:sync": (payload: PeakGuessSyncPayload) => void;
+  "peakguess:forfeit": (payload: PeakGuessForfeitPayload) => void;
 }
 
 export interface ServerToClientEvents {
@@ -312,4 +335,11 @@ export interface ServerToClientEvents {
   "turn_match:state": (payload: TurnMatchStatePayload) => void;
   "turn_match:ended": (payload: TurnMatchEndedPayload) => void;
   "turn_match:error": (payload: TurnMatchErrorPayload) => void;
+  "lexiduel:state": (payload: LexiDuelStatePayload) => void;
+  "lexiduel:ended": (payload: LexiDuelEndedPayload) => void;
+  "lexiduel:error": (payload: LexiDuelErrorPayload) => void;
+  "peakguess:state": (payload: PeakGuessStatePayload) => void;
+  "peakguess:round_result": (payload: PeakGuessRoundResultPayload) => void;
+  "peakguess:ended": (payload: PeakGuessEndedPayload) => void;
+  "peakguess:error": (payload: PeakGuessErrorPayload) => void;
 }

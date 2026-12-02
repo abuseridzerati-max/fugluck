@@ -20,6 +20,12 @@ import type {
   ClientToServerEvents,
   CompetitionMatchedPayload,
   CompetitionTemplate,
+  LexiDuelEndedPayload,
+  LexiDuelErrorPayload,
+  LexiDuelStatePayload,
+  PeakGuessEndedPayload,
+  PeakGuessErrorPayload,
+  PeakGuessStatePayload,
   ServerToClientEvents,
   TurnMatchEndedPayload,
   TurnMatchErrorPayload,
@@ -32,6 +38,8 @@ import { CompetitionPlayerSlots, CompetitionTerms, CompetitionRules, Competition
 import '../components/competition.css'
 import { useAuth } from '../auth/AuthContext'
 import { AuthorityPresentation } from './authorityPresentation'
+import { LexiDuelMatch } from './LexiDuelMatch'
+import { PeakGuessMatch } from './PeakGuessMatch'
 import { TurnBasedPvpMatch } from './TurnBasedPvpMatch'
 
 /** Competition renderer: never calls engine.update and never submits a final score. */
@@ -70,6 +78,13 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
   const [pvpState, setPvpState] = useState<TurnMatchStatePayload | null>(null)
   const [pvpEnded, setPvpEnded] = useState<TurnMatchEndedPayload | null>(null)
   const [pvpError, setPvpError] = useState<TurnMatchErrorPayload | null>(null)
+  const [lexiState, setLexiState] = useState<LexiDuelStatePayload | null>(null)
+  const [lexiEnded, setLexiEnded] = useState<LexiDuelEndedPayload | null>(null)
+  const [lexiError, setLexiError] = useState<LexiDuelErrorPayload | null>(null)
+  const [lexiErrorNonce, setLexiErrorNonce] = useState(0)
+  const [peakState, setPeakState] = useState<PeakGuessStatePayload | null>(null)
+  const [peakEnded, setPeakEnded] = useState<PeakGuessEndedPayload | null>(null)
+  const [peakError, setPeakError] = useState<PeakGuessErrorPayload | null>(null)
   const pvpActiveRef = useRef(false)
   const pvpMatchIdRef = useRef<string | null>(null)
   const [diagnostics,setDiagnostics] = useState('')
@@ -82,7 +97,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
   const finish=useRef(onComplete);finish.current=onComplete
   const cancelled=useRef(onCancelled);cancelled.current=onCancelled
   const triggerSend = useRef<(()=>void)|null>(null)
-  const gameTitle = gameId === 'cyber-hopper' ? 'Cyber Hopper' : gameId === 'stack-tower' ? 'Stack Tower' : gameId === '2048-blitz' ? 'Seeded 2048 Blitz' : gameId === 'neon-snake' ? 'Neon Snake' : gameId === 'minesweeper-sprint' ? 'Minesweeper Sprint' : gameId === 'brick-breaker' ? 'Brick Breaker' : gameId === 'blitz-chess' ? 'Blitz Chess' : gameId === 'connect-4' ? 'Connect 4' : gameId === 'checkers' ? 'Checkers' : 'Space Blaster'
+  const gameTitle = gameId === 'cyber-hopper' ? 'Cyber Hopper' : gameId === 'stack-tower' ? 'Stack Tower' : gameId === '2048-blitz' ? 'Seeded 2048 Blitz' : gameId === 'neon-snake' ? 'Neon Snake' : gameId === 'minesweeper-sprint' ? 'Minesweeper Sprint' : gameId === 'brick-breaker' ? 'Brick Breaker' : gameId === 'blitz-chess' ? 'Blitz Chess' : gameId === 'connect-4' ? 'Connect 4' : gameId === 'checkers' ? 'Checkers' : gameId === 'lexiduel' ? 'LexiDuel' : gameId === 'peakguess' ? 'PeakGuess' : 'Space Blaster'
   const syncBlasterControls = () => {
     let pLeft = false, pRight = false, pUp = false, pDown = false, pFire = false
     for (const c of activePointers.current.values()) {
@@ -204,7 +219,13 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       setPvpMatch(p)
       setPvpEnded(null)
       setPvpError(null)
-      say(p.gameId==='connect-4'?'connect4Controls':p.gameId==='checkers'?'checkersControls':'blitzChessControls')
+      setLexiState(null)
+      setLexiEnded(null)
+      setLexiError(null)
+      setPeakState(null)
+      setPeakEnded(null)
+      setPeakError(null)
+      say(p.gameId==='connect-4'?'connect4Controls':p.gameId==='checkers'?'checkersControls':p.gameId==='lexiduel'?'lexiduelControls':p.gameId==='peakguess'?'peakguessControls':'blitzChessControls')
       void readInstance()
     })
     socket.on('turn_match:state',p=>{
@@ -222,6 +243,37 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
     socket.on('turn_match:error',p=>{
       if(pvpMatchIdRef.current&&p.matchId!==pvpMatchIdRef.current)return
       setPvpError(p)
+    })
+    socket.on('lexiduel:state',p=>{
+      if(complete)return
+      if(pvpMatchIdRef.current&&p.matchId!==pvpMatchIdRef.current)return
+      setLexiError(null)
+      setLexiState(p)
+    })
+    socket.on('lexiduel:ended',p=>{
+      if(pvpMatchIdRef.current&&p.matchId!==pvpMatchIdRef.current)return
+      setLexiEnded(p)
+      setActive(false)
+    })
+    socket.on('lexiduel:error',p=>{
+      if(pvpMatchIdRef.current&&p.matchId!==pvpMatchIdRef.current)return
+      setLexiError(p)
+      setLexiErrorNonce(n=>n+1)
+    })
+    socket.on('peakguess:state',p=>{
+      if(complete)return
+      if(pvpMatchIdRef.current&&p.matchId!==pvpMatchIdRef.current)return
+      setPeakError(null)
+      setPeakState(p)
+    })
+    socket.on('peakguess:ended',p=>{
+      if(pvpMatchIdRef.current&&p.matchId!==pvpMatchIdRef.current)return
+      setPeakEnded(p)
+      setActive(false)
+    })
+    socket.on('peakguess:error',p=>{
+      if(pvpMatchIdRef.current&&p.matchId!==pvpMatchIdRef.current)return
+      setPeakError(p)
     })
     socket.on('competition:cancelled',()=>{complete=true;sessionStorage.removeItem(storageKey);setTerminal(true);setCanCancel(false);reportComplete();void readInstance();void refresh.current();cancelled.current?.()})
     socket.on('competition:error',p=>say(`errors.${competitionErrorKey(p.code)}`))
@@ -257,7 +309,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       const expectedMatchId=binding.current?.matchId??pvpMatchIdRef.current
       if(p.matchId&&expectedMatchId&&p.matchId!==expectedMatchId)return
       if(p.status==='ROUND_COMPLETE'){
-        binding.current=null;pvpActiveRef.current=false;pvpMatchIdRef.current=null;setPvpMatch(null);setPvpState(null);setPvpEnded(null);setPvpError(null);snapshot=null;presentation=new AuthorityPresentation();setHasSession(false);setActive(false);neutral();pendingRecovery=true;say('knockout.nextRound');void readInstance();return
+        binding.current=null;pvpActiveRef.current=false;pvpMatchIdRef.current=null;setPvpMatch(null);setPvpState(null);setPvpEnded(null);setPvpError(null);setLexiState(null);setLexiEnded(null);setLexiError(null);setPeakState(null);setPeakEnded(null);setPeakError(null);snapshot=null;presentation=new AuthorityPresentation();setHasSession(false);setActive(false);neutral();pendingRecovery=true;say('knockout.nextRound');void readInstance();return
       }
       complete=true;pvpActiveRef.current=false;pvpMatchIdRef.current=null;setPvpMatch(null);sessionStorage.removeItem(storageKey);setTerminal(true);setActive(false);setCanCancel(false);neutral()
       reportComplete()
@@ -567,6 +619,24 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
   const syncTurnMatch = useCallback((matchId: string) => {
     connection.current?.emit('turn_match:sync', { matchId })
   }, [])
+  const submitLexiDuelGuess = useCallback((matchId: string, guess: string) => {
+    connection.current?.emit('lexiduel:guess', { matchId, guess })
+  }, [])
+  const forfeitLexiDuel = useCallback((matchId: string) => {
+    connection.current?.emit('lexiduel:forfeit', { matchId })
+  }, [])
+  const syncLexiDuel = useCallback((matchId: string) => {
+    connection.current?.emit('lexiduel:sync', { matchId })
+  }, [])
+  const submitPeakGuess = useCallback((matchId: string, roundIndex: number, guess: number) => {
+    connection.current?.emit('peakguess:guess', { matchId, roundIndex, guess })
+  }, [])
+  const forfeitPeakGuess = useCallback((matchId: string) => {
+    connection.current?.emit('peakguess:forfeit', { matchId })
+  }, [])
+  const syncPeakGuess = useCallback((matchId: string) => {
+    connection.current?.emit('peakguess:sync', { matchId })
+  }, [])
   const terms=instance??template
   const isLivePvp=Boolean(pvpMatch&&!terminal)
   const preparing=hasSession&&!isLivePvp&&!active&&!terminal&&(status==='starting'||status==='countdown')
@@ -623,15 +693,38 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
     </div>:<p role="status">{t(`competition.${status}`,{count:countdown,amount:moneyLabel(terms?.entryFeeMinor??0,terms?.currency)})}</p>)}
     <div className={isFullscreenActive?'competition-play__stage':undefined} hidden={!isFullscreenActive}>
       {isLivePvp&&pvpMatch&&(
-        <TurnBasedPvpMatch
-          match={pvpMatch}
-          state={pvpState}
-          ended={pvpEnded}
-          error={pvpError}
-          onSendMove={sendTurnMove}
-          onResign={resignTurnMatch}
-          onSync={syncTurnMatch}
-        />
+        pvpMatch.gameId === 'lexiduel' ? (
+          <LexiDuelMatch
+            match={pvpMatch}
+            state={lexiState}
+            ended={lexiEnded}
+            error={lexiError}
+            errorNonce={lexiErrorNonce}
+            onSubmitGuess={submitLexiDuelGuess}
+            onForfeit={forfeitLexiDuel}
+            onSync={syncLexiDuel}
+          />
+        ) : pvpMatch.gameId === 'peakguess' ? (
+          <PeakGuessMatch
+            match={pvpMatch}
+            state={peakState}
+            ended={peakEnded}
+            error={peakError}
+            onSubmitGuess={submitPeakGuess}
+            onForfeit={forfeitPeakGuess}
+            onSync={syncPeakGuess}
+          />
+        ) : (
+          <TurnBasedPvpMatch
+            match={pvpMatch}
+            state={pvpState}
+            ended={pvpEnded}
+            error={pvpError}
+            onSendMove={sendTurnMove}
+            onResign={resignTurnMatch}
+            onSync={syncTurnMatch}
+          />
+        )
       )}
       {isFullscreenActive&&preparing&&(
         <div className="competition-play__overlay">

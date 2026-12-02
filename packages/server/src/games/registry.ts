@@ -17,8 +17,10 @@ import {
   CONNECT_4_AUTHORITY_VERSION,
   CYBER_HOPPER_AUTHORITY_VERSION,
   GAME_MANIFESTS,
+  LEXIDUEL_AUTHORITY_VERSION,
   MINESWEEPER_SPRINT_AUTHORITY_VERSION,
   NEON_SNAKE_AUTHORITY_VERSION,
+  PEAKGUESS_AUTHORITY_VERSION,
   STACK_TOWER_AUTHORITY_VERSION,
   VIRTUAL_VIEWPORT,
   type AuthorityControls,
@@ -159,6 +161,21 @@ interface CheckersServerState {
     to?: number;
     resign?: boolean;
   };
+}
+
+/**
+ * Lightweight deterministic authority plugin state for server-private PvP word/quiz
+ * games (LexiDuel, PeakGuess). Live tournament play runs through their dedicated
+ * server-authoritative PvP runtimes (`lexiduelPvpRuntime`, `peakguessPvpRuntime`),
+ * and snapshots never include target answers or prompts.
+ */
+interface DirectPvpAuthorityState {
+  seed: number;
+  tickCount: number;
+  score: number;
+  gameOver: boolean;
+  guard: ControlGuard;
+  resignPending: boolean;
 }
 
 function defaultDrawTieResolver(_playerA: ServerTieCandidate, _playerB: ServerTieCandidate): string | null {
@@ -1036,6 +1053,91 @@ const checkersServerPlugin: ServerGamePlugin<CheckersServerState> = {
   resolveTie: defaultDrawTieResolver,
 };
 
+function createDirectPvpServerPlugin(
+  gameId: string,
+  authorityVersion: string,
+  durationTicks: number,
+): ServerGamePlugin<DirectPvpAuthorityState> {
+  return {
+    gameId,
+    authorityVersion,
+    allowedControlKeys: [...BASE_CONTROL_KEYS, "resign"],
+    defaultReferenceEntryMinor: 400,
+
+    createState(seed: number): DirectPvpAuthorityState {
+      return {
+        seed,
+        tickCount: 0,
+        score: 0,
+        gameOver: false,
+        guard: new ControlGuard(),
+        resignPending: false,
+      };
+    },
+
+    applyInput(state, controls, now, snapshotTimes) {
+      state.guard.validateAndConsume(controls, now, snapshotTimes);
+      if (controls.resign !== undefined && typeof controls.resign !== "boolean") {
+        throw Error("INPUT_SHAPE");
+      }
+      state.guard.commit(controls.seq, now);
+      if (controls.resign) {
+        state.resignPending = true;
+      }
+    },
+
+    tick(state, _dtSec, now) {
+      if (now - state.guard.lastInput > 250) {
+        state.resignPending = false;
+      }
+      if (state.gameOver) return true;
+      state.tickCount += 1;
+      if (state.resignPending) {
+        state.resignPending = false;
+        state.gameOver = true;
+      }
+      return state.gameOver;
+    },
+
+    getScore(state) {
+      return state.score;
+    },
+
+    getTickCount(state) {
+      return state.tickCount;
+    },
+
+    isFinished(state, capTicks) {
+      return state.gameOver || state.tickCount >= capTicks;
+    },
+
+    serializeSnapshot(state, base): AuthoritySnapshot {
+      // Strictly non-secret metadata only; answers stay in server-private PvP runtimes.
+      return {
+        ...base,
+        tickCount: state.tickCount,
+        score: state.score,
+        gameOver: state.gameOver,
+        ticksRemaining: Math.max(0, durationTicks - state.tickCount),
+      };
+    },
+
+    resetControls(state, resetSession = false) {
+      state.resignPending = false;
+      if (resetSession) state.guard = new ControlGuard();
+    },
+
+    getLastInputAt(state) {
+      return state.guard.lastInput;
+    },
+
+    resolveTie: defaultDrawTieResolver,
+  };
+}
+
+const lexiduelServerPlugin = createDirectPvpServerPlugin("lexiduel", LEXIDUEL_AUTHORITY_VERSION, 90 * 60);
+const peakguessServerPlugin = createDirectPvpServerPlugin("peakguess", PEAKGUESS_AUTHORITY_VERSION, 90 * 60);
+
 /**
  * Single server-side registry of certified authoritative game plugins.
  * Every game with `certified: true` in `GAME_MANIFESTS` MUST have an entry here.
@@ -1051,6 +1153,8 @@ export const SERVER_GAME_PLUGINS: Readonly<Record<string, ServerGamePlugin<any>>
   "blitz-chess": blitzChessServerPlugin,
   "connect-4": connect4ServerPlugin,
   "checkers": checkersServerPlugin,
+  "lexiduel": lexiduelServerPlugin,
+  "peakguess": peakguessServerPlugin,
 };
 
 export function getServerGamePlugin(gameId: string): ServerGamePlugin<any> | undefined {

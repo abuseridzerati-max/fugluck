@@ -43,10 +43,12 @@ async function main() {
     "blitz-chess",
     "connect-4",
     "checkers",
+    "lexiduel",
+    "peakguess",
   ];
 
   check(
-    "GAME_MANIFESTS contains all 10 registered games",
+    "GAME_MANIFESTS contains all 12 registered games",
     expectedIds.every((id) => GAME_MANIFESTS.some((m) => m.id === id)) &&
       GAME_MANIFESTS.length === expectedIds.length,
   );
@@ -58,17 +60,18 @@ async function main() {
   );
 
   check(
-    "Exactly 2048-blitz, blitz-chess, brick-breaker, checkers, connect-4, cyber-hopper, minesweeper-sprint, neon-snake, space-blaster, and stack-tower are Tournament Certified",
-    getCertifiedGameIds().sort().join(",") === "2048-blitz,blitz-chess,brick-breaker,checkers,connect-4,cyber-hopper,minesweeper-sprint,neon-snake,space-blaster,stack-tower",
+    "All 12 registered games (including lexiduel and peakguess) are Tournament Certified",
+    getCertifiedGameIds().sort().join(",") === "2048-blitz,blitz-chess,brick-breaker,checkers,connect-4,cyber-hopper,lexiduel,minesweeper-sprint,neon-snake,peakguess,space-blaster,stack-tower",
   );
 
   check(
     "getAvailableGenres derives non-empty unique genre list from manifests",
-    getAvailableGenres().length === 4 &&
+    getAvailableGenres().length === 5 &&
       getAvailableGenres().includes("arena-shooter") &&
       getAvailableGenres().includes("reflex-timing") &&
       getAvailableGenres().includes("runner") &&
-      getAvailableGenres().includes("turn-based-board"),
+      getAvailableGenres().includes("turn-based-board") &&
+      getAvailableGenres().includes("word-trivia"),
   );
 
   let clientValid = true;
@@ -118,7 +121,20 @@ async function main() {
     const snapshotTimes = new Map<number, number>([[1, 1000]]);
 
     const controls: AuthorityControls =
-      gameId === "checkers"
+      gameId === "lexiduel" || gameId === "peakguess"
+        ? {
+            sessionId: "s1",
+            instanceId: "i1",
+            matchId: "m1",
+            gameId,
+            version: plugin.authorityVersion,
+            nonce: "n1",
+            epoch: 1,
+            seq: 1,
+            snapshot: 1,
+            resign: false,
+          }
+        : gameId === "checkers"
         ? {
             sessionId: "s1",
             instanceId: "i1",
@@ -290,7 +306,13 @@ async function main() {
     const snap = plugin.serializeSnapshot(stateA, baseSnapshot);
     check(
       `ServerGamePlugin '${gameId}' serializeSnapshot populates game-specific fields`,
-      gameId === "checkers"
+      gameId === "lexiduel" || gameId === "peakguess"
+        ? typeof snap.ticksRemaining === "number" &&
+            !("targetWord" in snap) &&
+            !("solutionWord" in snap) &&
+            !("answer" in snap) &&
+            !("prompts" in snap)
+        : gameId === "checkers"
         ? Array.isArray(snap.chkBoard) && snap.chkBoard.length === 64 && typeof snap.p1ClockTicks === "number" && typeof snap.p2ClockTicks === "number"
         : gameId === "connect-4"
         ? Array.isArray(snap.c4Board) && snap.c4Board.length === 42 && typeof snap.p1ClockTicks === "number" && typeof snap.p2ClockTicks === "number"
