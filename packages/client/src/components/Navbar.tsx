@@ -4,7 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import { canViewSandboxGelUi } from '../lib/sandboxVisibility'
 import AuthModal from './AuthModal'
 import Avatar from './Avatar'
-import { BrandMarkIcon, CoinIcon, GamepadIcon, HistoryIcon } from './icons'
+import { BrandMarkIcon, CoinIcon, HistoryIcon } from './icons'
 
 type NavbarProps = {
   onNavigateHome: () => void
@@ -52,11 +52,22 @@ export default function Navbar({
     }
   }, [menuOpen])
 
+  function handleBrandClick() {
+    onNavigateHome()
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   return (
     <header className="ac-nav">
       <nav className="ac-nav__inner" aria-label="Primary navigation">
         <div className="ac-nav__left">
-          <button type="button" className="ac-nav__brand" onClick={onNavigateHome}>
+          <button
+            type="button"
+            className="ac-nav__brand"
+            aria-label="Fugluck Home"
+            aria-current={activePage === 'home' ? 'page' : undefined}
+            onClick={handleBrandClick}
+          >
             <span className="ac-nav__brand-mark" aria-hidden="true">
               <BrandMarkIcon size={16} />
             </span>
@@ -64,15 +75,6 @@ export default function Navbar({
           </button>
 
           <div className="ac-nav__links">
-            <button
-              type="button"
-              className={`ac-nav__link${activePage === 'home' ? ' ac-nav__link--active' : ''}`}
-              onClick={onNavigateHome}
-            >
-              <GamepadIcon size={15} />
-              <span>{t('navigation.home')}</span>
-            </button>
-
             {onNavigateLeaderboards && (
               <button
                 type="button"

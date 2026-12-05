@@ -671,7 +671,8 @@ h1, h2, h3, h4 {
   gap: 0.55rem;
   background: none;
   border: none;
-  padding: 4px 0;
+  padding: 4px 6px 4px 0;
+  border-radius: var(--radius-xs);
   cursor: pointer;
   color: var(--color-text);
   font-family: var(--font-display);
@@ -680,6 +681,16 @@ h1, h2, h3, h4 {
   letter-spacing: -0.02em;
   white-space: nowrap;
   flex-shrink: 0;
+  transition: opacity var(--transition-fast), color var(--transition-fast);
+}
+
+.ac-nav__brand:hover {
+  color: var(--color-primary-hover);
+}
+
+.ac-nav__brand:hover .ac-nav__brand-mark {
+  background: var(--color-primary-hover);
+  transform: scale(1.04);
 }
 
 .ac-nav__brand:focus-visible {
@@ -698,12 +709,17 @@ h1, h2, h3, h4 {
   background: var(--color-primary);
   color: var(--color-on-accent);
   flex-shrink: 0;
+  transition: background var(--transition-fast), transform var(--transition-fast);
 }
 
 .ac-nav__links {
   display: flex;
   align-items: center;
   gap: 0.25rem;
+}
+
+.ac-nav__links:empty {
+  display: none;
 }
 
 .ac-nav__link {

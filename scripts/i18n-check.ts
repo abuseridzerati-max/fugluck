@@ -91,7 +91,7 @@ async function runI18nAudit() {
 
   assert(i18n.isInitialized, 'i18next engine successfully initialized')
   assert(i18n.language === 'en', 'Active language is English (en)')
-  assert(i18n.t('navigation.home') === 'Home', 'English nav home: Home')
+  assert(i18n.t('navigation.profile') === 'Profile', 'English nav profile: Profile')
 
   // Test 3: Dynamic Variable Interpolation
   console.log('\nTest 3: Dynamic Variable Interpolation')
