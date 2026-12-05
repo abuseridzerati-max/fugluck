@@ -1,8 +1,6 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { POLICIES, type PolicyDocument } from '../legal/policyData'
-import { POLICIES_KA } from '../legal/policyData.ka'
-import { POLICIES_RU } from '../legal/policyData.ru'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import './public-content.css'
@@ -32,10 +30,8 @@ function ContentBlocks({ lines }: { lines: string[] }) {
 }
 
 export default function PolicyPage({ policySlug, onNavigate }: PolicyPageProps) {
-  const { t, i18n } = useTranslation()
-  const lang = (i18n.resolvedLanguage || i18n.language || 'en').slice(0, 2)
-  const activePolicies = lang === 'ka' ? POLICIES_KA : lang === 'ru' ? POLICIES_RU : POLICIES
-  const doc: PolicyDocument | undefined = activePolicies[policySlug] ?? POLICIES[policySlug]
+  const { t } = useTranslation()
+  const doc: PolicyDocument | undefined = POLICIES[policySlug]
 
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }) }, [policySlug])
 
@@ -67,7 +63,7 @@ export default function PolicyPage({ policySlug, onNavigate }: PolicyPageProps) 
   }
 
   const relatedDocs = doc.relatedSlugs
-    .map((slug) => activePolicies[slug] ?? POLICIES[slug] ?? extraRelatedLinks[slug])
+    .map((slug) => POLICIES[slug] ?? extraRelatedLinks[slug])
     .filter(Boolean) as Array<{ slug: string; title: string }>
   const isLegalDraft = doc.status === 'DRAFT_LEGAL_REVIEW' || doc.status === 'DRAFT_IMPLEMENTATION_REVIEW' || doc.status === 'PRODUCT_ALIGNED_DRAFT'
 

@@ -53,9 +53,8 @@ Public pages intentionally use neutral publication-pending language where facts 
 - [ ] Verify active hosting/data-processing providers and set approved **retention periods** (do not invent fixed periods).
 - [ ] Confirm user-rights request process and whether any non-essential analytics/cookies are enabled.
 
-### Translations & External Filings
+### Legal Copy & External Filings
 - [ ] Complete legal review of English Terms, Privacy Policy, Competition Rules, Fair Competition, and Sandbox Notice.
-- [ ] Obtain qualified **Georgian and Russian** legal review of long-form translations before marking either language complete.
 - [ ] Confirm whether a **Revenue Service filing** or classification process applies before making any filing claim; record bank-requested evidence only after verified requests.
 
 ---

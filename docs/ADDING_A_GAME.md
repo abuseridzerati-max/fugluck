@@ -32,9 +32,9 @@ Adding a game to `GAME_MANIFESTS` automatically propagates to:
 1. Add the entry to `CLIENT_GAME_PLUGINS` in `packages/client/src/games/registry.ts` using `defineModulePlugin(...)` (or a direct `ClientGamePlugin` with `loadComponent` for React-native games — see `packages/client/src/games/contract.ts`).
 2. Add the matching artwork key in `ARTWORK_BY_KEY` inside `packages/client/src/components/GameArtwork.tsx`.
 
-### Step 3 — Add i18n Keys & Verify
-1. If introducing a new genre, add `home.filters.<genre>` across `packages/client/src/locales/en.json`, `ka.json`, and `ru.json` (plus a badge color in `packages/theme`).
-2. Add game translations under your `i18nKeyPrefix` in all three locale files (`scripts/i18n-check.ts` enforces parity).
+### Step 3 — Add UI Copy Keys & Verify
+1. If introducing a new genre, add `home.filters.<genre>` in `packages/client/src/locales/en.json` (plus a badge color in `packages/theme`).
+2. Add game copy under your `i18nKeyPrefix` in `packages/client/src/locales/en.json` (`scripts/i18n-check.ts` enforces English-only integrity).
 3. If your game has a canvas `engine.ts`, register it in `scripts/game-module-lifecycle-check.ts`, `scripts/canvas-render-check.ts`, and `scripts/determinism-check.ts` (`scripts/repo-invariants-check.ts` enforces coverage).
 4. Verify with `npm run typecheck`, `npm --workspace=@fugluck/client run lint`, and `npm run test:read-only`.
 

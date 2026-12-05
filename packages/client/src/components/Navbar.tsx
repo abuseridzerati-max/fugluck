@@ -4,7 +4,6 @@ import { useAuth } from '../auth/AuthContext'
 import { canViewSandboxGelUi } from '../lib/sandboxVisibility'
 import AuthModal from './AuthModal'
 import Avatar from './Avatar'
-import LanguageSwitcher from './LanguageSwitcher'
 import { BrandMarkIcon, CoinIcon, GamepadIcon, HistoryIcon } from './icons'
 
 type NavbarProps = {
@@ -112,8 +111,6 @@ export default function Navbar({
               )}
             </button>
           )}
-
-          <LanguageSwitcher />
 
           {user ? (
             <div ref={menuRef} style={{ position: 'relative' }}>

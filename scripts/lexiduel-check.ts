@@ -81,8 +81,10 @@ async function run() {
     enPack.targets.every((w) => /^[A-Z]{5}$/.test(w) && enPack.allowedSet.has(w)),
   );
   check(
-    "Locale registry supports 'en' and falls back safely for unknown locales",
-    getSupportedLexiDuelLocales().includes("en") && getLexiDuelWordPack("ka").locale === "en",
+    "Locale registry is strictly English ('en') and falls back safely for unknown locales",
+    getSupportedLexiDuelLocales().length === 1 &&
+      getSupportedLexiDuelLocales()[0] === "en" &&
+      getLexiDuelWordPack("xx").locale === "en",
   );
   check(
     "Dictionary accepts valid 5-letter English words and rejects gibberish",

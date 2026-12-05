@@ -14,7 +14,6 @@
     "@fugluck/shared": "*",
     "@fugluck/theme": "*",
     "i18next": "^24.2.2",
-    "i18next-browser-languagedetector": "^8.0.4",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-i18next": "^15.4.1",

@@ -1,13 +1,10 @@
-// DB-free verification for Stage 4c i18n cancelled/refunded messaging:
-// T32a (selectResolvedBanner with ka t() returns ka cancelled & abortCode text even when you.status === 'forfeited'),
-// T32b (selectResolvedBanner with ru t() returns ru cancelled & abortCode text),
-// T32c (missing or unknown abortCode returns localized generic cancelled/refunded text, never raw English reason),
-// T32d (selectFinishedMatchCopy for ABORTED, VOIDED, INTERRUPTED in en/ka/ru returns localized headline + refunded note),
-// T32e (all new game.* keys exist in en.json, ka.json, and ru.json and none is empty).
+// DB-free verification for Stage 4c English cancelled/refunded messaging:
+// T32a (selectResolvedBanner with en t() returns cancelled & abortCode text even when you.status === 'forfeited'),
+// T32c (missing or unknown abortCode returns generic cancelled/refunded text, never raw server reason),
+// T32d (selectFinishedMatchCopy for ABORTED, VOIDED, INTERRUPTED returns en headline + refunded note),
+// T32e (all 8 game.* keys exist in en.json and none is empty).
 import type { MatchLookupResponse } from "@fugluck/shared";
 import en from "../packages/client/src/locales/en.json";
-import ka from "../packages/client/src/locales/ka.json";
-import ru from "../packages/client/src/locales/ru.json";
 import { selectFinishedMatchCopy, selectResolvedBanner } from "../packages/client/src/matchmaking/matchRouteState.ts";
 
 let passed = 0;
@@ -56,44 +53,34 @@ const REQUIRED_KEYS = [
 ] as const;
 
 const enT = makeTranslator(en as Record<string, unknown>);
-const kaT = makeTranslator(ka as Record<string, unknown>);
-const ruT = makeTranslator(ru as Record<string, unknown>);
-
-const RAW_ENGLISH_SERVER_REASON =
-  "Match cancelled — opponent failed to join in time. Your stake has been refunded.";
+const RAW_SERVER_REASON = "RAW_SERVER_ABORT_STRING_SHOULD_NOT_DISPLAY";
 
 const selectBannerAny = selectResolvedBanner as (r: any, t?: any) => any;
 const selectFinishedAny = selectFinishedMatchCopy as (m: any, t?: any) => any;
 
-console.log("\nT32e: All new game.* cancelled/void/abortReason keys exist in en, ka, ru and are non-empty");
+console.log("\nT32e: All 8 game.* cancelled/void/abortReason keys exist in en.json and are non-empty");
 {
   const missing: string[] = [];
   for (const key of REQUIRED_KEYS) {
-    for (const [lang, dict] of [
-      ["en", en],
-      ["ka", ka],
-      ["ru", ru],
-    ] as const) {
-      const val = getNested(dict as Record<string, unknown>, key);
-      if (typeof val !== "string" || val.trim().length === 0) {
-        missing.push(`${lang}:${key}`);
-      }
+    const val = getNested(en as Record<string, unknown>, key);
+    if (typeof val !== "string" || val.trim().length === 0) {
+      missing.push(`en:${key}`);
     }
   }
   check(
-    "T32e: all 8 new keys exist and are non-empty in en.json, ka.json, and ru.json",
+    "T32e: all 8 keys exist and are non-empty in en.json",
     missing.length === 0,
     missing.length > 0 ? `missing=${missing.join(", ")}` : undefined,
   );
 }
 
-console.log("\nT32a: selectResolvedBanner with Georgian (ka) translator");
+console.log("\nT32a: selectResolvedBanner with English (en) translator");
 {
-  const kaNoShowExpected = getNested(ka as Record<string, unknown>, "game.abortReason.noShow");
-  const kaUnreadyExpected = getNested(ka as Record<string, unknown>, "game.abortReason.unreadyDisconnect");
-  const kaWatchdogExpected = getNested(ka as Record<string, unknown>, "game.abortReason.watchdog");
-  const kaBadgeExpected = getNested(ka as Record<string, unknown>, "game.cancelledBadge");
-  const kaGenericExpected = getNested(ka as Record<string, unknown>, "game.matchCancelledRefunded");
+  const noShowExpected = getNested(en as Record<string, unknown>, "game.abortReason.noShow");
+  const unreadyExpected = getNested(en as Record<string, unknown>, "game.abortReason.unreadyDisconnect");
+  const watchdogExpected = getNested(en as Record<string, unknown>, "game.abortReason.watchdog");
+  const badgeExpected = getNested(en as Record<string, unknown>, "game.cancelledBadge");
+  const genericExpected = getNested(en as Record<string, unknown>, "game.matchCancelledRefunded");
 
   const resNoShow = selectBannerAny(
     {
@@ -103,9 +90,9 @@ console.log("\nT32a: selectResolvedBanner with Georgian (ka) translator");
       opponent: { username: "Bob", score: null, reason: null, status: "forfeited" },
       canRematch: false,
       abortCode: "no_show",
-      reason: RAW_ENGLISH_SERVER_REASON,
+      reason: RAW_SERVER_REASON,
     },
-    kaT,
+    enT,
   );
   const resUnready = selectBannerAny(
     {
@@ -115,9 +102,9 @@ console.log("\nT32a: selectResolvedBanner with Georgian (ka) translator");
       opponent: { username: "Bob", score: null, reason: null, status: "forfeited" },
       canRematch: false,
       abortCode: "unready_disconnect",
-      reason: "Match cancelled — opponent disconnected before joining. Your stake has been refunded.",
+      reason: RAW_SERVER_REASON,
     },
-    kaT,
+    enT,
   );
   const resWatchdog = selectBannerAny(
     {
@@ -127,109 +114,45 @@ console.log("\nT32a: selectResolvedBanner with Georgian (ka) translator");
       opponent: { username: "Bob", score: null, reason: null, status: "forfeited" },
       canRematch: false,
       abortCode: "watchdog",
-      reason: "Match cancelled — no score was recorded in time. Your stake has been refunded.",
+      reason: RAW_SERVER_REASON,
     },
-    kaT,
+    enT,
   );
 
   check(
-    "T32a: ka selectResolvedBanner maps no_show/unready_disconnect/watchdog to ka strings (not raw English, not generic, not forfeited)",
+    "T32a: en selectResolvedBanner maps no_show/unready_disconnect/watchdog to en.json strings (not raw server reason)",
     Boolean(
-      kaBadgeExpected &&
-        kaNoShowExpected &&
-        kaUnreadyExpected &&
-        kaWatchdogExpected &&
-        kaNoShowExpected !== kaGenericExpected &&
-        resNoShow.badge?.label === kaBadgeExpected &&
-        resNoShow.message === kaNoShowExpected &&
-        resNoShow.message !== RAW_ENGLISH_SERVER_REASON &&
-        resUnready.message === kaUnreadyExpected &&
-        resWatchdog.message === kaWatchdogExpected,
+      badgeExpected &&
+        noShowExpected &&
+        unreadyExpected &&
+        watchdogExpected &&
+        noShowExpected !== genericExpected &&
+        resNoShow.badge?.label === badgeExpected &&
+        resNoShow.message === noShowExpected &&
+        resNoShow.message !== RAW_SERVER_REASON &&
+        resUnready.message === unreadyExpected &&
+        resWatchdog.message === watchdogExpected,
     ),
     `noShow=${JSON.stringify(resNoShow)} unready=${JSON.stringify(resUnready?.message)} watchdog=${JSON.stringify(resWatchdog?.message)}`,
   );
 }
 
-console.log("\nT32b: selectResolvedBanner with Russian (ru) translator");
+console.log("\nT32c: Missing or unknown abortCode falls back to generic cancelled/refunded text");
 {
-  const ruNoShowExpected = getNested(ru as Record<string, unknown>, "game.abortReason.noShow");
-  const ruUnreadyExpected = getNested(ru as Record<string, unknown>, "game.abortReason.unreadyDisconnect");
-  const ruWatchdogExpected = getNested(ru as Record<string, unknown>, "game.abortReason.watchdog");
-  const ruBadgeExpected = getNested(ru as Record<string, unknown>, "game.cancelledBadge");
-  const ruGenericExpected = getNested(ru as Record<string, unknown>, "game.matchCancelledRefunded");
+  const genericExpected = getNested(en as Record<string, unknown>, "game.matchCancelledRefunded");
 
-  const resNoShow = selectBannerAny(
-    {
-      matchId: "t32b-1",
-      outcome: "void",
-      you: { username: "Alice", score: null, reason: null, status: "forfeited" },
-      opponent: { username: "Bob", score: null, reason: null, status: "forfeited" },
-      canRematch: false,
-      abortCode: "no_show",
-      reason: RAW_ENGLISH_SERVER_REASON,
-    },
-    ruT,
-  );
-  const resUnready = selectBannerAny(
-    {
-      matchId: "t32b-2",
-      outcome: "void",
-      you: { username: "Alice", score: null, reason: null, status: "forfeited" },
-      opponent: { username: "Bob", score: null, reason: null, status: "forfeited" },
-      canRematch: false,
-      abortCode: "unready_disconnect",
-      reason: "Match cancelled — opponent disconnected before joining. Your stake has been refunded.",
-    },
-    ruT,
-  );
-  const resWatchdog = selectBannerAny(
-    {
-      matchId: "t32b-3",
-      outcome: "void",
-      you: { username: "Alice", score: null, reason: null, status: "forfeited" },
-      opponent: { username: "Bob", score: null, reason: null, status: "forfeited" },
-      canRematch: false,
-      abortCode: "watchdog",
-      reason: "Match cancelled — no score was recorded in time. Your stake has been refunded.",
-    },
-    ruT,
-  );
-
-  check(
-    "T32b: ru selectResolvedBanner maps no_show/unready_disconnect/watchdog to ru strings (not raw English, not generic, not forfeited)",
-    Boolean(
-      ruBadgeExpected &&
-        ruNoShowExpected &&
-        ruUnreadyExpected &&
-        ruWatchdogExpected &&
-        ruNoShowExpected !== ruGenericExpected &&
-        resNoShow.badge?.label === ruBadgeExpected &&
-        resNoShow.message === ruNoShowExpected &&
-        resNoShow.message !== RAW_ENGLISH_SERVER_REASON &&
-        resUnready.message === ruUnreadyExpected &&
-        resWatchdog.message === ruWatchdogExpected,
-    ),
-    `noShow=${JSON.stringify(resNoShow)} unready=${JSON.stringify(resUnready?.message)} watchdog=${JSON.stringify(resWatchdog?.message)}`,
-  );
-}
-
-console.log("\nT32c: Missing or unknown abortCode falls back to localized generic cancelled/refunded text");
-{
-  const kaGenericExpected = getNested(ka as Record<string, unknown>, "game.matchCancelledRefunded");
-  const ruGenericExpected = getNested(ru as Record<string, unknown>, "game.matchCancelledRefunded");
-
-  const missingCodeKa = selectBannerAny(
+  const missingCode = selectBannerAny(
     {
       matchId: "t32c-1",
       outcome: "void",
       you: { username: "Alice", score: null, reason: null, status: "forfeited" },
       opponent: { username: "Bob", score: null, reason: null, status: "forfeited" },
       canRematch: false,
-      reason: RAW_ENGLISH_SERVER_REASON,
+      reason: RAW_SERVER_REASON,
     },
-    kaT,
+    enT,
   );
-  const unknownCodeRu = selectBannerAny(
+  const unknownCode = selectBannerAny(
     {
       matchId: "t32c-2",
       outcome: "void",
@@ -237,26 +160,25 @@ console.log("\nT32c: Missing or unknown abortCode falls back to localized generi
       opponent: { username: "Bob", score: null, reason: null, status: "forfeited" },
       canRematch: false,
       abortCode: "some_future_reason",
-      reason: RAW_ENGLISH_SERVER_REASON,
+      reason: RAW_SERVER_REASON,
     },
-    ruT,
+    enT,
   );
 
   check(
-    "T32c: missing/unknown abortCode uses localized generic cancelled/refunded copy (never raw English reason)",
+    "T32c: missing/unknown abortCode uses generic cancelled/refunded copy (never raw server reason)",
     Boolean(
-      kaGenericExpected &&
-        ruGenericExpected &&
-        missingCodeKa.message === kaGenericExpected &&
-        missingCodeKa.message !== RAW_ENGLISH_SERVER_REASON &&
-        unknownCodeRu.message === ruGenericExpected &&
-        unknownCodeRu.message !== RAW_ENGLISH_SERVER_REASON,
+      genericExpected &&
+        missingCode.message === genericExpected &&
+        missingCode.message !== RAW_SERVER_REASON &&
+        unknownCode.message === genericExpected &&
+        unknownCode.message !== RAW_SERVER_REASON,
     ),
-    `ka=${JSON.stringify(missingCodeKa?.message)} ru=${JSON.stringify(unknownCodeRu?.message)}`,
+    `missing=${JSON.stringify(missingCode?.message)} unknown=${JSON.stringify(unknownCode?.message)}`,
   );
 }
 
-console.log("\nT32d: selectFinishedMatchCopy for ABORTED, VOIDED, INTERRUPTED across en/ka/ru");
+console.log("\nT32d: selectFinishedMatchCopy for ABORTED, VOIDED, INTERRUPTED in en");
 {
   const makeLookup = (status: string): MatchLookupResponse => ({
     matchId: `t32d-${status}`,
@@ -281,25 +203,20 @@ console.log("\nT32d: selectFinishedMatchCopy for ABORTED, VOIDED, INTERRUPTED ac
 
   let allOk = true;
   const failures: string[] = [];
-  for (const [lang, dict, tFn] of [
-    ["en", en as Record<string, unknown>, enT],
-    ["ka", ka as Record<string, unknown>, kaT],
-    ["ru", ru as Record<string, unknown>, ruT],
-  ] as const) {
-    const titleExpected = getNested(dict, "game.matchCancelledTitle");
-    const abortedNoteExpected = getNested(dict, "game.matchCancelledRefunded");
-    const earlyNoteExpected = getNested(dict, "game.matchEndedEarlyRefunded");
-    for (const status of ["ABORTED", "VOIDED", "INTERRUPTED"] as const) {
-      const copy = selectFinishedAny(makeLookup(status), tFn);
-      const expectedNote = status === "ABORTED" ? abortedNoteExpected : earlyNoteExpected;
-      if (!titleExpected || !expectedNote || copy?.headline !== titleExpected || copy?.note !== expectedNote) {
-        allOk = false;
-        failures.push(`${lang}/${status}: got=${JSON.stringify(copy)} expectedTitle=${String(titleExpected)} expectedNote=${String(expectedNote)}`);
-      }
+  const dict = en as Record<string, unknown>;
+  const titleExpected = getNested(dict, "game.matchCancelledTitle");
+  const abortedNoteExpected = getNested(dict, "game.matchCancelledRefunded");
+  const earlyNoteExpected = getNested(dict, "game.matchEndedEarlyRefunded");
+  for (const status of ["ABORTED", "VOIDED", "INTERRUPTED"] as const) {
+    const copy = selectFinishedAny(makeLookup(status), enT);
+    const expectedNote = status === "ABORTED" ? abortedNoteExpected : earlyNoteExpected;
+    if (!titleExpected || !expectedNote || copy?.headline !== titleExpected || copy?.note !== expectedNote) {
+      allOk = false;
+      failures.push(`en/${status}: got=${JSON.stringify(copy)} expectedTitle=${String(titleExpected)} expectedNote=${String(expectedNote)}`);
     }
   }
   check(
-    "T32d: ABORTED, VOIDED, INTERRUPTED return localized headline and refunded note in en, ka, and ru",
+    "T32d: ABORTED, VOIDED, INTERRUPTED return English headline and refunded note",
     allOk,
     failures.join(" | "),
   );

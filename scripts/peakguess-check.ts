@@ -92,8 +92,10 @@ async function run() {
     }),
   );
   check(
-    "Locale registry supports 'en' and falls back cleanly for future locales like 'ka'",
-    getSupportedPeakGuessLocales().includes("en") && getPeakGuessPack("ka").locale === "en",
+    "Locale registry is strictly English ('en') and falls back cleanly for unknown locales",
+    getSupportedPeakGuessLocales().length === 1 &&
+      getSupportedPeakGuessLocales()[0] === "en" &&
+      getPeakGuessPack("xx").locale === "en",
   );
   check(
     "toPublicPrompt strips secret answer and wikidataId",

@@ -21,15 +21,12 @@ type RawWordPackJson = {
 
 const DICTIONARY_FILES: Readonly<Record<string, URL>> = {
   en: new URL("./dictionaries/en.json", import.meta.url),
-  // Future locale packs drop in cleanly here, e.g.:
-  // ka: new URL("./dictionaries/ka.json", import.meta.url),
 };
 
 const packCache = new Map<string, LexiDuelWordPack>();
 
-function normalizeLocale(locale?: string): string {
-  const clean = typeof locale === "string" ? locale.trim().toLowerCase() : "";
-  return clean && clean in DICTIONARY_FILES ? clean : LEXIDUEL_DEFAULT_LOCALE;
+function normalizeLocale(_locale?: string): string {
+  return LEXIDUEL_DEFAULT_LOCALE;
 }
 
 export function getLexiDuelWordPack(locale: string = LEXIDUEL_DEFAULT_LOCALE): LexiDuelWordPack {

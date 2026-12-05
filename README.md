@@ -10,7 +10,7 @@ Real-money payments, deposits, withdrawals, and commercial competitions remain h
 
 | Path | Purpose |
 |---|---|
-| `packages/client/` | React 19 + Vite SPA (`@fugluck/client`), EN/KA/RU localization, player UX, and `/admin` Operator Console. |
+| `packages/client/` | React 19 + Vite SPA (`@fugluck/client`), English UI copy (`en.json`), player UX, and `/admin` Operator Console. |
 | `packages/server/` | Express + Socket.IO + Drizzle ORM / PostgreSQL backend (`@fugluck/server`), Level 3 authority runtime, matchmaking, and double-entry ledgers. |
 | `packages/shared/` | Shared TypeScript protocol types, currency/tournament rules, game registry, and policy versions (`@fugluck/shared`). |
 | `packages/theme/` | Shared design tokens and category colors (`@fugluck/theme`). |

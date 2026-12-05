@@ -26,8 +26,7 @@
     "admin": "Admin Console",
     "accountMenu": "Account menu",
     "notifications": "Notifications",
-    "coinsTooltip": "Coins are free, non-monetary virtual points for supported casual play. TEST / SANDBOX GEL is simulated and has zero real-world value.",
-    "selectLanguage": "Select language"
+    "coinsTooltip": "Coins are free, non-monetary virtual points for supported casual play. TEST / SANDBOX GEL is simulated and has zero real-world value."
   },
   "auth": {
     "loginTitle": "Log in",
@@ -582,10 +581,10 @@
       },
       "s08": {
         "code": "SECTION 08",
-        "title": "Accounts, Security & Language Settings",
-        "shortTitle": "Accounts & Language",
-        "subtitle": "Managing your profile, login security, and multi-language preferences.",
-        "summary": "Registration, guest access, password resets, profile management, and switching between English, Georgian, and Russian (Q36–Q39)."
+        "title": "Accounts & Security",
+        "shortTitle": "Accounts & Security",
+        "subtitle": "Managing your profile, login security, and account settings.",
+        "summary": "Registration, guest access, password resets, profile management, and account settings (Q36–Q39)."
       },
       "s09": {
         "code": "SECTION 09",
@@ -851,8 +850,8 @@
       {
         "id": "q38",
         "section": "s08",
-        "q": "Q38. Which languages does Fugluck support?",
-        "a": "Fugluck supports English (EN), Georgian (KA), and Russian (RU). You can switch your language anytime using the language selector in the top-right corner of the navigation bar, and your preference is saved automatically."
+        "q": "Q38. Which language does Fugluck support?",
+        "a": "Fugluck is available in English (EN)."
       },
       {
         "id": "q39",

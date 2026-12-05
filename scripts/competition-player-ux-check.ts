@@ -20,8 +20,6 @@ import { readCatalogRooms, readMyCompetitions, readPlayerInstance } from '../pac
 import { competitionsRouter } from '../packages/server/src/routes/competitions'
 import { signSessionToken, SESSION_COOKIE_NAME } from '../packages/server/src/auth/jwt'
 import en from '../packages/client/src/locales/en.json'
-import ka from '../packages/client/src/locales/ka.json'
-import ru from '../packages/client/src/locales/ru.json'
 
 let passes=0, failures=0
 function check(label:string,ok:unknown){console.log(`${ok?'PASS':'FAIL'} ${label}`);ok?passes++:failures++}
@@ -65,8 +63,8 @@ async function main(){
   const special:CompetitionTemplate={...template,format:'TOURNAMENT_BRACKET',participantCapacity:16,entryFeeMinor:0,tournament:{product:'GIFT',cycle:null,eligibility:'QUALIFY',promo:{progress:4,threshold:5,ticketStatus:null,targetCycleId:null,expiresAt:null},gift:{progress:4,threshold:10,ticketStatus:null,targetCycleId:null,expiresAt:null},nextPromoCycle:null,nextGiftCycle:null}}
   check('eliminated player sees their own last round before tournament ends',competitionResult(knockout,'bob').kind==='loss'&&competitionResult(knockout,'bob').yourScore===31&&competitionResult(knockout,'bob').opponentScore===150)
   for(const [code,key] of Object.entries({QUALIFICATION_REQUIRED:'qualify',QUALIFICATION_INVALIDATED:'qualify',CYCLE_CLOSED:'cycleClosed',TICKET_ALREADY_USED:'cycleClosed'}))check('tournament error safely mapped '+code,competitionErrorKey(code)===key)
-  const i18n=i18next.createInstance();await i18n.init({resources:{en:{translation:en},ka:{translation:ka},ru:{translation:ru}},fallbackLng:'en',interpolation:{escapeValue:false}})
-  for(const lang of ['en','ka','ru']){
+  const i18n=i18next.createInstance();await i18n.init({resources:{en:{translation:en}},lng:'en',fallbackLng:'en',interpolation:{escapeValue:false}})
+  for(const lang of ['en']){
     await i18n.changeLanguage(lang)
     const render=(element:React.ReactNode)=>renderToStaticMarkup(React.createElement(I18nextProvider,{i18n},element))
     const terms=render(React.createElement(CompetitionTerms,{entryMinor:0,prizeMinor:2000}))

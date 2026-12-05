@@ -83,7 +83,7 @@ async function runLegalPolicyHelpSuite(): Promise<void> {
   const internalChecklistPath = path.resolve(process.cwd(), "docs/LEGAL_REVIEW_REQUIRED.md");
   check("Internal content checklist exists outside public page data", fs.existsSync(internalChecklistPath));
   const internalChecklist = fs.readFileSync(internalChecklistPath, "utf-8");
-  check("Internal checklist retains missing operator, legal, privacy and filing inputs", ["entity name", "registration or identification number", "support, legal/regulatory and privacy contact", "retention periods", "Revenue Service filing", "Georgian and Russian"].every((item) => internalChecklist.toLowerCase().includes(item.toLowerCase())));
+  check("Internal checklist retains missing operator, legal, privacy and filing inputs", ["entity name", "registration or identification number", "support, legal/regulatory and privacy contact", "retention periods", "Revenue Service filing"].every((item) => internalChecklist.toLowerCase().includes(item.toLowerCase())));
   check("Draft legal pages do not invent an effective date", policyContent.includes("do not claim an approved effective date"));
   const requiredPolicySlugs = ["about", "how-it-works", "competition-model", "entry-fees-prizes", "games-and-skill", "coins", "test-gel", "sandbox-notice", "terms", "privacy", "rules", "fair-play", "contact", "legal"];
   for (const slug of requiredPolicySlugs) check(`Policy data defines document for '${slug}'`, policyContent.includes(`slug: '${slug}'`));
@@ -197,26 +197,16 @@ async function runLegalPolicyHelpSuite(): Promise<void> {
   check("Cascading delete removes policy acceptances when user is deleted", acceptancesAfterUserDelete.length === 0);
 
   // -------------------------------------------------------------------------
-  // 5. Localization Parity (en.json, ka.json, ru.json)
+  // 5. English-Only Policy Copy Integrity (en.json only; no ka/ru files)
   // -------------------------------------------------------------------------
-  console.log("\nSection 5: Policy Localization Key Parity");
+  console.log("\nSection 5: Policy Copy Integrity (English-Only)");
 
   const enJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "packages/client/src/locales/en.json"), "utf-8"));
-  const kaJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "packages/client/src/locales/ka.json"), "utf-8"));
-  const ruJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "packages/client/src/locales/ru.json"), "utf-8"));
-
   check("en.json contains policies.nav keys", typeof enJson.policies?.nav === "object");
-  check("ka.json contains policies.nav keys", typeof kaJson.policies?.nav === "object");
-  check("ru.json contains policies.nav keys", typeof ruJson.policies?.nav === "object");
-
   const enKeys = Object.keys(enJson.policies?.nav || {});
-  const kaKeys = Object.keys(kaJson.policies?.nav || {});
-  const ruKeys = Object.keys(ruJson.policies?.nav || {});
-
-  check("ka.json policies.nav has identical key count to en.json", enKeys.length === kaKeys.length);
-  check("ru.json policies.nav has identical key count to en.json", enKeys.length === ruKeys.length);
-  check("All en.json nav keys exist in ka.json", enKeys.every((k) => k in kaJson.policies.nav));
-  check("All en.json nav keys exist in ru.json", enKeys.every((k) => k in ruJson.policies.nav));
+  check("en.json policies.nav has expected navigation entries", enKeys.length > 0);
+  check("ka.json does not exist (English-only)", !fs.existsSync(path.resolve(process.cwd(), "packages/client/src/locales/ka.json")));
+  check("ru.json does not exist (English-only)", !fs.existsSync(path.resolve(process.cwd(), "packages/client/src/locales/ru.json")));
 
   // -------------------------------------------------------------------------
   // 6. Legal Review Register

@@ -21,8 +21,6 @@ import { competitionsRouter } from '../packages/server/src/routes/competitions';
 import { moneyLabel } from '../packages/client/src/lib/competitionPresentation';
 import { CompetitionQualification, CompetitionResult, CompetitionRules, CompetitionTerms } from '../packages/client/src/components/CompetitionUI';
 import en from '../packages/client/src/locales/en.json';
-import ka from '../packages/client/src/locales/ka.json';
-import ru from '../packages/client/src/locales/ru.json';
 
 let passes = 0, failures = 0;
 let cleanup: (() => Promise<void>) | undefined;
@@ -227,14 +225,14 @@ async function main() {
     await rejects('ENABLE_COIN_TOURNAMENTS=false blocks Coin joins', () => service.join(sbTemplate(2), users[0]));
     delete process.env.ENABLE_COIN_TOURNAMENTS;
 
-    // 9. UI formatting & zero promotional rendering for Coin cards across EN/KA/RU
+    // 9. UI formatting & zero promotional rendering for Coin cards (EN)
     check('moneyLabel formats COINS as whole integer without GEL decimals',
       moneyLabel(100, 'COINS') === '100 COINS' && moneyLabel(1600, 'COINS') === '1600 COINS' && moneyLabel(500, 'GEL') === '5.00 GEL');
 
     const sampleCoinCard = coinRes.templates[0];
     const i18n = i18next.createInstance();
-    await i18n.init({ resources: { en: { translation: en }, ka: { translation: ka }, ru: { translation: ru } }, fallbackLng: 'en', interpolation: { escapeValue: false } });
-    for (const lang of ['en', 'ka', 'ru']) {
+    await i18n.init({ resources: { en: { translation: en } }, lng: 'en', fallbackLng: 'en', interpolation: { escapeValue: false } });
+    for (const lang of ['en']) {
       await i18n.changeLanguage(lang);
       const render = (el: React.ReactNode) => renderToStaticMarkup(React.createElement(I18nextProvider, { i18n }, el));
       const qual = render(React.createElement(CompetitionQualification, { template: sampleCoinCard }));

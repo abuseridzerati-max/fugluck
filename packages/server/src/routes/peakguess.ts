@@ -140,14 +140,12 @@ const practiceActionLimiter = createRateLimiterMiddleware({
 
 export const peakguessRouter = Router();
 
-peakguessRouter.post("/practice/start", practiceStartLimiter, (req, res) => {
+peakguessRouter.post("/practice/start", practiceStartLimiter, (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const now = Date.now();
   evictIfAtCap(now);
 
-  const requestedLocale: string =
-    typeof req.body?.locale === "string" ? req.body.locale.trim().toLowerCase() : PEAKGUESS_DEFAULT_LOCALE;
-  const pack = getPeakGuessPack(requestedLocale);
+  const pack = getPeakGuessPack(PEAKGUESS_DEFAULT_LOCALE);
   const seed = randomInt(0x7fffffff);
   const prompts = selectSeededPrompts(seed, pack.locale, PEAKGUESS_ROUNDS);
 

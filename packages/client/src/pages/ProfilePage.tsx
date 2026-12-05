@@ -37,7 +37,7 @@ export default function ProfilePage({
   onNavigateLeaderboards,
   onNavigatePolicy,
 }: ProfilePageProps) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { user } = useAuth()
   const { bests } = usePersonalBests()
   const [matches, setMatches] = useState<MatchHistoryItem[]>([])
@@ -45,7 +45,7 @@ export default function ProfilePage({
   const [matchError, setMatchError] = useState<string | null>(null)
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false)
 
-  const currentLang = i18n.language || 'en'
+  const currentLang = 'en'
 
   function loadMatches() {
     if (!user) return

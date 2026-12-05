@@ -48,15 +48,12 @@ const CATEGORIES: readonly PeakGuessCategory[] = ["cities", "mountains", "rivers
 
 const PACK_FILES: Readonly<Record<string, URL>> = {
   en: new URL("./packs/en.json", import.meta.url),
-  // Future Georgian pack drops in cleanly here:
-  // ka: new URL("./packs/ka.json", import.meta.url),
 };
 
 const packCache = new Map<string, PeakGuessPack>();
 
-function normalizeLocale(locale?: string): string {
-  const clean = typeof locale === "string" ? locale.trim().toLowerCase() : "";
-  return clean && clean in PACK_FILES ? clean : PEAKGUESS_DEFAULT_LOCALE;
+function normalizeLocale(_locale?: string): string {
+  return PEAKGUESS_DEFAULT_LOCALE;
 }
 
 export function getPeakGuessPack(locale: string = PEAKGUESS_DEFAULT_LOCALE): PeakGuessPack {

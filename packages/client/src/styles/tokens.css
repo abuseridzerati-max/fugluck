@@ -918,90 +918,6 @@ h1, h2, h3, h4 {
   color: #fecaca;
 }
 
-/* ---------- Language Switcher ---------- */
-
-.ac-lang {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.ac-lang__btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 32px;
-  min-width: 44px;
-  padding: 0 8px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full, 9999px);
-  color: var(--color-text);
-  cursor: pointer;
-  transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
-  outline: none;
-  user-select: none;
-}
-
-.ac-lang__btn:hover {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface-raised);
-}
-
-.ac-lang__btn:focus-visible,
-.ac-lang__btn[aria-expanded="true"] {
-  border-color: var(--color-primary);
-  background: var(--color-surface-raised);
-  box-shadow: var(--focus-ring);
-}
-
-.ac-lang__menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  margin: 0;
-  padding: 4px;
-  list-style: none;
-  min-width: 156px;
-  max-width: calc(100vw - 24px);
-  background: var(--color-surface, #121218);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md, 12px);
-  box-shadow: var(--shadow-elevate, 0 8px 30px rgba(0, 0, 0, 0.45));
-  z-index: 100;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ac-lang__option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  min-height: 36px;
-  border-radius: var(--radius-sm, 8px);
-  cursor: pointer;
-  font-size: var(--font-size-xs, 12px);
-  font-weight: var(--font-weight-medium, 500);
-  color: var(--color-text);
-  background: transparent;
-  transition: background 0.12s ease, color 0.12s ease;
-  user-select: none;
-}
-
-.ac-lang__option--focused {
-  background: var(--color-surface-raised);
-}
-
-.ac-lang__option--selected {
-  font-weight: var(--font-weight-bold, 700);
-  color: var(--color-on-accent);
-  background: var(--color-primary);
-}
-
 /* ---------- Home Game-Grid Toolbar (Moved out of Navbar) ---------- */
 
 .ac-arena-toolbar {
@@ -1115,16 +1031,6 @@ h1, h2, h3, h4 {
 
   .ac-nav__menu-item {
     min-height: 44px;
-  }
-
-  .ac-lang__btn {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  .ac-lang__option {
-    min-height: 44px;
-    font-size: var(--font-size-sm);
   }
 
   .ac-nav__links {

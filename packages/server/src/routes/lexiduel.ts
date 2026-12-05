@@ -96,14 +96,12 @@ const practiceGuessLimiter = createRateLimiterMiddleware({
 
 export const lexiduelRouter = Router();
 
-lexiduelRouter.post("/practice/start", practiceStartLimiter, (req, res) => {
+lexiduelRouter.post("/practice/start", practiceStartLimiter, (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const now = Date.now();
   evictOldestIfAtCap(now);
 
-  const requestedLocale =
-    typeof req.body?.locale === "string" ? req.body.locale.trim().toLowerCase() : LEXIDUEL_DEFAULT_LOCALE;
-  const pack = getLexiDuelWordPack(requestedLocale);
+  const pack = getLexiDuelWordPack(LEXIDUEL_DEFAULT_LOCALE);
   const seed = randomInt(0x7fffffff);
   const targetWord = selectSeededTargetWord(seed, pack.locale);
 
