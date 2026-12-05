@@ -45,6 +45,7 @@ type PeakGuessBoardProps = {
   }
   reveal: RevealDisplay | null
   submitting?: boolean
+  locked?: boolean
   errorNotice?: string | null
   onSubmitGuess: (guess: number) => void
   onNextRound?: () => void
@@ -65,6 +66,7 @@ export function PeakGuessBoard({
   opponent,
   reveal,
   submitting = false,
+  locked = false,
   errorNotice,
   onSubmitGuess,
   onNextRound,
@@ -82,7 +84,7 @@ export function PeakGuessBoard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prompt.id, roundIndex])
 
-  const canInteract = phase === 'guessing' && !yourSubmitted && !submitting
+  const canInteract = phase === 'guessing' && !yourSubmitted && !submitting && !locked
   const sliderPos = valueToSliderPos(estimate, prompt)
   const isLog = isLogarithmicCategory(prompt.category)
   const steppers = stepperIncrements(prompt, estimate)
@@ -263,7 +265,7 @@ export function PeakGuessBoard({
           </h2>
           <p className="pg-prompt-question">{prompt.prompt}</p>
 
-          {phase === 'reveal' && reveal ? (
+          {(phase === 'reveal' || phase === 'ended') && reveal ? (
             <div className="pg-reveal-box" data-testid="peakguess-reveal">
               <div className="pg-reveal-answer-label">
                 {t('peakguess.trueValueLabel', { defaultValue: 'Verified Answer' })}

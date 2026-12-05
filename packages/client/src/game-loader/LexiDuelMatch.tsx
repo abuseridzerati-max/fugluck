@@ -18,6 +18,7 @@ type LexiDuelMatchProps = {
   ended: LexiDuelEndedPayload | null
   error: LexiDuelErrorPayload | null
   errorNonce: number
+  locked?: boolean
   onSubmitGuess: (matchId: string, guess: string) => void
   onForfeit: (matchId: string) => void
   onSync: (matchId: string) => void
@@ -29,6 +30,7 @@ export function LexiDuelMatch({
   ended,
   error,
   errorNonce,
+  locked = false,
   onSubmitGuess,
   onForfeit,
   onSync,
@@ -58,13 +60,13 @@ export function LexiDuelMatch({
 
   // Smooth client display clock anchored to authoritative server remainingMs
   useEffect(() => {
-    if (!state || state.ended || ended) return
+    if (!state || state.ended || ended || locked) return
     const id = window.setInterval(() => {
       const elapsed = Date.now() - anchorRef.current.localTimeMs
       setDisplayRemainingMs(Math.max(0, anchorRef.current.remainingMs - elapsed))
     }, 100)
     return () => window.clearInterval(id)
-  }, [state, ended])
+  }, [state, ended, locked])
 
   useEffect(() => {
     if (!confirmForfeit) return
@@ -88,8 +90,21 @@ export function LexiDuelMatch({
   const yourName = state.yourSeat === 'p1' ? state.p1Username : state.p2Username
   const oppName = state.yourSeat === 'p1' ? state.p2Username : state.p1Username
 
+  const isEnded = Boolean(state.ended || ended || locked)
+
   let infoNotice: string | null = null
-  if (!state.ended && !ended) {
+  if (ended?.solutionWord) {
+    infoNotice =
+      state.yourStatus === 'solved'
+        ? t('lexiduel.revealSolvedWord', {
+            word: ended.solutionWord,
+            defaultValue: `Solved! Word: ${ended.solutionWord}`,
+          })
+        : t('lexiduel.revealWord', {
+            word: ended.solutionWord,
+            defaultValue: `Word: ${ended.solutionWord}`,
+          })
+  } else if (!isEnded) {
     if (state.yourStatus === 'solved') {
       infoNotice = t('lexiduel.waitingAfterSolve', {
         guesses: state.yourGuesses.length,
@@ -113,7 +128,7 @@ export function LexiDuelMatch({
       status={state.yourStatus}
       solveTimeMs={state.yourSolveTimeMs}
       remainingMs={displayRemainingMs}
-      ended={Boolean(state.ended || ended)}
+      ended={isEnded}
       errorNotice={error?.message ?? null}
       errorNonce={errorNonce}
       infoNotice={infoNotice}
@@ -126,7 +141,7 @@ export function LexiDuelMatch({
       }}
       onSubmitGuess={(guess) => onSubmitGuess(match.matchId, guess)}
       footerRight={
-        !state.ended && !ended ? (
+        !isEnded ? (
           <button
             type="button"
             className="ac-btn ac-btn--ghost ac-btn--sm"

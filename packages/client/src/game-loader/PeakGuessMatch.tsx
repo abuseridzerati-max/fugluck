@@ -14,6 +14,7 @@ type PeakGuessMatchProps = {
   state: PeakGuessStatePayload | null
   ended: PeakGuessEndedPayload | null
   error: PeakGuessErrorPayload | null
+  locked?: boolean
   onSubmitGuess: (matchId: string, roundIndex: number, guess: number) => void
   onForfeit: (matchId: string) => void
   onSync: (matchId: string) => void
@@ -24,6 +25,7 @@ export function PeakGuessMatch({
   state,
   ended,
   error,
+  locked = false,
   onSubmitGuess,
   onForfeit,
   onSync,
@@ -52,13 +54,13 @@ export function PeakGuessMatch({
   }, [state])
 
   useEffect(() => {
-    if (!state || state.ended || ended) return
+    if (!state || state.ended || ended || locked) return
     const id = window.setInterval(() => {
       const elapsed = Date.now() - anchorRef.current.localTimeMs
       setDisplayRemainingMs(Math.max(0, anchorRef.current.remainingMs - elapsed))
     }, 100)
     return () => window.clearInterval(id)
-  }, [state, ended])
+  }, [state, ended, locked])
 
   useEffect(() => {
     if (!confirmForfeit) return
@@ -83,11 +85,14 @@ export function PeakGuessMatch({
   const yourName = isP1 ? state.p1Username : state.p2Username
   const oppName = isP1 ? state.p2Username : state.p1Username
 
-  const reveal = state.lastReveal
+  const isEnded = Boolean(state.ended || ended || locked)
+  const revealSource = state.lastReveal ?? ended?.rounds.at(-1) ?? null
+
+  const reveal = revealSource
     ? {
-        trueAnswer: state.lastReveal.trueAnswer,
-        you: isP1 ? state.lastReveal.p1 : state.lastReveal.p2,
-        opponent: isP1 ? state.lastReveal.p2 : state.lastReveal.p1,
+        trueAnswer: revealSource.trueAnswer,
+        you: isP1 ? revealSource.p1 : revealSource.p2,
+        opponent: isP1 ? revealSource.p2 : revealSource.p1,
         opponentUsername: oppName,
       }
     : null
@@ -96,7 +101,7 @@ export function PeakGuessMatch({
     <PeakGuessBoard
       roundIndex={state.roundIndex}
       totalRounds={state.totalRounds}
-      phase={state.phase}
+      phase={isEnded ? 'ended' : state.phase}
       remainingMs={displayRemainingMs}
       prompt={state.currentPrompt}
       yourLabel={`${yourName} (${t('peakguess.youLabel', { defaultValue: 'You' })})`}
@@ -111,10 +116,11 @@ export function PeakGuessMatch({
         submitted: state.opponentSubmitted,
       }}
       reveal={reveal}
+      locked={isEnded}
       errorNotice={error?.message ?? null}
       onSubmitGuess={(guess) => onSubmitGuess(match.matchId, state.roundIndex, guess)}
       footerRight={
-        !state.ended && !ended ? (
+        !isEnded ? (
           <button
             type="button"
             className="ac-btn ac-btn--ghost ac-btn--sm"

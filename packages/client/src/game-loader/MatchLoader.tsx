@@ -21,6 +21,7 @@ import { selectResolvedBanner } from '../matchmaking/matchRouteState'
 import { apiFetch } from '../lib/api'
 import { AuthorityCompetition } from './AuthorityCompetition'
 import { formatSolveSeconds } from './lexiduelFormat'
+import { FINAL_REVEAL_HOLD_MS, FinalRevealBanner } from './FinalRevealBanner'
 import { LexiDuelMatch } from './LexiDuelMatch'
 import { formatTotalSeconds } from './peakguessFormat'
 import { PeakGuessMatch } from './PeakGuessMatch'
@@ -58,6 +59,7 @@ type Phase =
   | { kind: 'queued' }
   | { kind: 'countdown'; match: MatchedPayload; count: number }
   | { kind: 'playing'; match: MatchedPayload }
+  | { kind: 'revealing'; match: MatchedPayload; resolution: MatchResolvedPayload }
   | { kind: 'awaiting-opponent'; match: MatchedPayload; yourScore: number }
   | { kind: 'resolved'; resolution: MatchResolvedPayload }
   | { kind: 'connection-error'; message: string }
@@ -67,6 +69,10 @@ const COUNTDOWN_STEP_MS = 800
 
 function isTerminal(phase: Phase): boolean {
   return phase.kind === 'resolved' || phase.kind === 'connection-error'
+}
+
+function isPvpRevealGame(gameId: string): boolean {
+  return TURN_BASED_PVP_GAMES.has(gameId) || gameId === LEXIDUEL_GAME_ID || gameId === PEAKGUESS_GAME_ID
 }
 
 export default function MatchLoader(props: MatchLoaderProps) {
@@ -233,11 +239,31 @@ function LegacyMatchLoader({
     onMatchResolved?.()
     void refreshUser()
     setPhase((prev) => {
-      if (isTerminal(prev)) return prev
+      if (isTerminal(prev) || prev.kind === 'revealing') return prev
       destroyModule()
+      const shouldHold =
+        prev.kind === 'playing' &&
+        isPvpRevealGame(gameId) &&
+        resolution.outcome !== 'void' &&
+        !resolution.abortCode
+      if (shouldHold) {
+        return { kind: 'revealing', match: prev.match, resolution }
+      }
       return { kind: 'resolved', resolution }
     })
-  }, [resolution, refreshUser, onMatchResolved])
+  }, [resolution, refreshUser, onMatchResolved, gameId])
+
+  const revealingResolution = phase.kind === 'revealing' ? phase.resolution : null
+
+  useEffect(() => {
+    if (!revealingResolution) return
+    const timerId = window.setTimeout(() => {
+      setPhase((prev) =>
+        prev.kind === 'revealing' ? { kind: 'resolved', resolution: prev.resolution } : prev,
+      )
+    }, FINAL_REVEAL_HOLD_MS)
+    return () => window.clearTimeout(timerId)
+  }, [revealingResolution])
 
   // Unexpected drop — a real error, or the socket closing before either
   // terminal server event arrived (e.g. a server restart mid-match).
@@ -246,7 +272,7 @@ function LegacyMatchLoader({
   useEffect(() => {
     if (!error && connectionState !== 'closed') return
     setPhase((prev) => {
-      if (isTerminal(prev)) return prev
+      if (isTerminal(prev) || prev.kind === 'revealing') return prev
       destroyModule()
       return { kind: 'connection-error', message: error ?? 'Connection lost.' }
     })
@@ -334,7 +360,7 @@ function LegacyMatchLoader({
       <div className="ac-game-shell__stage">
         <div ref={containerRef} style={{ position: 'absolute', inset: 0 }} />
 
-        {phase.kind === 'playing' && TURN_BASED_PVP_GAMES.has(gameId) && (
+        {(phase.kind === 'playing' || phase.kind === 'revealing') && TURN_BASED_PVP_GAMES.has(gameId) && (
           <TurnBasedPvpMatch
             match={phase.match}
             state={turnMatchState}
@@ -346,28 +372,41 @@ function LegacyMatchLoader({
           />
         )}
 
-        {phase.kind === 'playing' && gameId === LEXIDUEL_GAME_ID && (
+        {(phase.kind === 'playing' || phase.kind === 'revealing') && gameId === LEXIDUEL_GAME_ID && (
           <LexiDuelMatch
             match={phase.match}
             state={lexiduelState}
             ended={lexiduelEnded}
             error={lexiduelError}
             errorNonce={lexiduelErrorNonce}
+            locked={phase.kind === 'revealing'}
             onSubmitGuess={sendLexiDuelGuess}
             onForfeit={forfeitLexiDuel}
             onSync={syncLexiDuel}
           />
         )}
 
-        {phase.kind === 'playing' && gameId === PEAKGUESS_GAME_ID && (
+        {(phase.kind === 'playing' || phase.kind === 'revealing') && gameId === PEAKGUESS_GAME_ID && (
           <PeakGuessMatch
             match={phase.match}
             state={peakguessState}
             ended={peakguessEnded}
             error={peakguessError}
+            locked={phase.kind === 'revealing'}
             onSubmitGuess={sendPeakGuess}
             onForfeit={forfeitPeakGuess}
             onSync={syncPeakGuess}
+          />
+        )}
+
+        {phase.kind === 'revealing' && (
+          <FinalRevealBanner
+            durationMs={FINAL_REVEAL_HOLD_MS}
+            onContinue={() =>
+              setPhase((prev) =>
+                prev.kind === 'revealing' ? { kind: 'resolved', resolution: prev.resolution } : prev,
+              )
+            }
           />
         )}
 

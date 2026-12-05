@@ -38,6 +38,7 @@ import { CompetitionPlayerSlots, CompetitionTerms, CompetitionRules, Competition
 import '../components/competition.css'
 import { useAuth } from '../auth/AuthContext'
 import { AuthorityPresentation } from './authorityPresentation'
+import { FINAL_REVEAL_HOLD_MS, FinalRevealBanner } from './FinalRevealBanner'
 import { LexiDuelMatch } from './LexiDuelMatch'
 import { PeakGuessMatch } from './PeakGuessMatch'
 import { TurnBasedPvpMatch } from './TurnBasedPvpMatch'
@@ -87,6 +88,10 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
   const [peakError, setPeakError] = useState<PeakGuessErrorPayload | null>(null)
   const pvpActiveRef = useRef(false)
   const pvpMatchIdRef = useRef<string | null>(null)
+  const [pendingReveal, setPendingReveal] = useState<'round-complete' | 'terminal' | null>(null)
+  const pendingRevealRef = useRef<'round-complete' | 'terminal' | null>(null)
+  const revealTimerRef = useRef<number | null>(null)
+  const flushRevealRef = useRef<(() => void) | null>(null)
   const [diagnostics,setDiagnostics] = useState('')
   const diagnosticEnabled=(import.meta.env.DEV||window.location.hostname==='staging.fugluck.com')&&new URLSearchParams(window.location.search).has('authorityDiagnostics')
   const diagnosticRequested=useRef(false)
@@ -166,7 +171,11 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
         setInstance(result.instance)
         setCanCancel(!binding.current&&!pvpActiveRef.current&&result.instance.status==='PENDING_ENTRANTS'&&result.instance.participants.some(p=>p.userId===userId.current))
         if(['SETTLED','CANCELLED','VOIDED'].includes(result.instance.status)||result.instance.tournament?.playerState==='ELIMINATED') {
-          complete=true;pvpActiveRef.current=false;pvpMatchIdRef.current=null;setPvpMatch(null);setTerminal(true);setActive(false);setCanCancel(false);sessionStorage.removeItem(storageKey);neutral();reportComplete()
+          if(pendingRevealRef.current){
+            sessionStorage.removeItem(storageKey);setCanCancel(false);reportComplete()
+          } else {
+            complete=true;pvpActiveRef.current=false;pvpMatchIdRef.current=null;setPvpMatch(null);setTerminal(true);setActive(false);setCanCancel(false);sessionStorage.removeItem(storageKey);neutral();reportComplete()
+          }
         } else if(!binding.current&&!pvpActiveRef.current&&result.instance.status==='PENDING_ENTRANTS')say('waiting')
         else if(!binding.current&&!pvpActiveRef.current&&['LOCKED','ACTIVE'].includes(result.instance.status)){
           pendingRecovery=true
@@ -203,8 +212,24 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       }
       void readInstance();void refresh.current()
     })
+    const clearRevealHold=()=>{
+      if(revealTimerRef.current!==null){window.clearTimeout(revealTimerRef.current);revealTimerRef.current=null}
+      pendingRevealRef.current=null
+      setPendingReveal(null)
+    }
+    const commitReveal=(kind:'round-complete'|'terminal')=>{
+      clearRevealHold()
+      if(kind==='round-complete'){
+        binding.current=null;pvpActiveRef.current=false;pvpMatchIdRef.current=null;setPvpMatch(null);setPvpState(null);setPvpEnded(null);setPvpError(null);setLexiState(null);setLexiEnded(null);setLexiError(null);setPeakState(null);setPeakEnded(null);setPeakError(null);snapshot=null;presentation=new AuthorityPresentation();setHasSession(false);setActive(false);neutral();pendingRecovery=true;say('knockout.nextRound');void readInstance();return
+      }
+      complete=true;pvpActiveRef.current=false;pvpMatchIdRef.current=null;setPvpMatch(null);sessionStorage.removeItem(storageKey);setTerminal(true);setActive(false);setCanCancel(false);neutral()
+      reportComplete()
+      void readInstance();void refresh.current()
+    }
+    flushRevealRef.current=()=>{const kind=pendingRevealRef.current;if(kind)commitReveal(kind)}
     socket.on('competition:matched',p=>{
       if(complete)return
+      clearRevealHold()
       pvpActiveRef.current=true
       pvpMatchIdRef.current=p.matchId
       binding.current=null
@@ -253,6 +278,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
     socket.on('lexiduel:ended',p=>{
       if(pvpMatchIdRef.current&&p.matchId!==pvpMatchIdRef.current)return
       setLexiEnded(p)
+      setLexiState(p.finalState)
       setActive(false)
     })
     socket.on('lexiduel:error',p=>{
@@ -269,13 +295,14 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
     socket.on('peakguess:ended',p=>{
       if(pvpMatchIdRef.current&&p.matchId!==pvpMatchIdRef.current)return
       setPeakEnded(p)
+      setPeakState(p.finalState)
       setActive(false)
     })
     socket.on('peakguess:error',p=>{
       if(pvpMatchIdRef.current&&p.matchId!==pvpMatchIdRef.current)return
       setPeakError(p)
     })
-    socket.on('competition:cancelled',()=>{complete=true;sessionStorage.removeItem(storageKey);setTerminal(true);setCanCancel(false);reportComplete();void readInstance();void refresh.current();cancelled.current?.()})
+    socket.on('competition:cancelled',()=>{clearRevealHold();complete=true;sessionStorage.removeItem(storageKey);setTerminal(true);setCanCancel(false);reportComplete();void readInstance();void refresh.current();cancelled.current?.()})
     socket.on('competition:error',p=>say(`errors.${competitionErrorKey(p.code)}`))
     socket.on('authority:error',p=>{
       if(complete)return
@@ -308,13 +335,29 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
     socket.on('authority:outcome',p=>{
       const expectedMatchId=binding.current?.matchId??pvpMatchIdRef.current
       if(p.matchId&&expectedMatchId&&p.matchId!==expectedMatchId)return
+      const skipHold=['CANCELLED','VOIDED','ABANDONED'].includes(p.status??'')
       if(p.status==='ROUND_COMPLETE'){
-        binding.current=null;pvpActiveRef.current=false;pvpMatchIdRef.current=null;setPvpMatch(null);setPvpState(null);setPvpEnded(null);setPvpError(null);setLexiState(null);setLexiEnded(null);setLexiError(null);setPeakState(null);setPeakEnded(null);setPeakError(null);snapshot=null;presentation=new AuthorityPresentation();setHasSession(false);setActive(false);neutral();pendingRecovery=true;say('knockout.nextRound');void readInstance();return
+        if(pvpActiveRef.current&&!skipHold){
+          if(pendingRevealRef.current)return
+          setActive(false);neutral()
+          pendingRevealRef.current='round-complete';setPendingReveal('round-complete')
+          void readInstance()
+          revealTimerRef.current=window.setTimeout(()=>{commitReveal('round-complete')},FINAL_REVEAL_HOLD_MS)
+          return
+        }
+        commitReveal('round-complete');return
       }
-      complete=true;pvpActiveRef.current=false;pvpMatchIdRef.current=null;setPvpMatch(null);sessionStorage.removeItem(storageKey);setTerminal(true);setActive(false);setCanCancel(false);neutral()
-      reportComplete()
+      if(pvpActiveRef.current&&!skipHold){
+        if(pendingRevealRef.current)return
+        setActive(false);setCanCancel(false);neutral()
+        sessionStorage.removeItem(storageKey);reportComplete()
+        pendingRevealRef.current='terminal';setPendingReveal('terminal')
+        void readInstance();void refresh.current()
+        revealTimerRef.current=window.setTimeout(()=>{commitReveal('terminal')},FINAL_REVEAL_HOLD_MS)
+        return
+      }
+      commitReveal('terminal')
       if(p.yourScore!==undefined){renderer.score=p.yourScore;const ctx=canvas.current?.getContext('2d');if(ctx)renderer.render(ctx)}
-      void readInstance();void refresh.current()
     })
     socket.on('disconnect',()=>{neutral();setActive(false);if(!complete)say('reconnecting')})
     socket.on('connect_error',error=>say(authFailure??(error.message==='unauthorized'?'errors.signIn':'connectionError')))
@@ -608,7 +651,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
     const poll=setInterval(()=>{if(!document.hidden)void readInstance()},5000)
     if(instanceId)void readInstance()
     socket.connect()
-    return()=>{disposed=true;pvpActiveRef.current=false;pvpMatchIdRef.current=null;reading?.abort();ticketRequest?.abort();refreshInstance.current=null;triggerSend.current=null;clearInterval(poll);clearInterval(send);clearInterval(retry);clearInterval(diagnosticTimer);observer?.disconnect();cancelAnimationFrame(animation);neutral();socket.disconnect();binding.current=null;window.removeEventListener('resize',syncCanvasBacking);window.removeEventListener('keydown',keydown);window.removeEventListener('keyup',keyup);window.removeEventListener('blur',neutral);document.removeEventListener('visibilitychange',visibility)}
+    return()=>{disposed=true;clearRevealHold();flushRevealRef.current=null;pvpActiveRef.current=false;pvpMatchIdRef.current=null;reading?.abort();ticketRequest?.abort();refreshInstance.current=null;triggerSend.current=null;clearInterval(poll);clearInterval(send);clearInterval(retry);clearInterval(diagnosticTimer);observer?.disconnect();cancelAnimationFrame(animation);neutral();socket.disconnect();binding.current=null;window.removeEventListener('resize',syncCanvasBacking);window.removeEventListener('keydown',keydown);window.removeEventListener('keyup',keyup);window.removeEventListener('blur',neutral);document.removeEventListener('visibilitychange',visibility)}
   },[templateId,gameId])
   const sendTurnMove = useCallback((matchId: string, move: Record<string, unknown>) => {
     connection.current?.emit('turn_match:move', { matchId, move })
@@ -700,6 +743,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
             ended={lexiEnded}
             error={lexiError}
             errorNonce={lexiErrorNonce}
+            locked={Boolean(pendingReveal)}
             onSubmitGuess={submitLexiDuelGuess}
             onForfeit={forfeitLexiDuel}
             onSync={syncLexiDuel}
@@ -710,6 +754,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
             state={peakState}
             ended={peakEnded}
             error={peakError}
+            locked={Boolean(pendingReveal)}
             onSubmitGuess={submitPeakGuess}
             onForfeit={forfeitPeakGuess}
             onSync={syncPeakGuess}
@@ -725,6 +770,13 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
             onSync={syncTurnMatch}
           />
         )
+      )}
+      {isLivePvp&&pendingReveal&&(
+        <FinalRevealBanner
+          durationMs={FINAL_REVEAL_HOLD_MS}
+          label={pendingReveal === 'round-complete' ? 'Round Complete' : 'Match Over'}
+          onContinue={() => flushRevealRef.current?.()}
+        />
       )}
       {isFullscreenActive&&preparing&&(
         <div className="competition-play__overlay">
