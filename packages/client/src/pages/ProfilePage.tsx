@@ -26,7 +26,6 @@ type ProfilePageProps = {
   onNavigateHome: () => void
   onNavigateFriends?: () => void
   onNavigateWallet?: () => void
-  onNavigateLeaderboards?: () => void
   onNavigatePolicy?: (path: string) => void
 }
 
@@ -34,7 +33,6 @@ export default function ProfilePage({
   onNavigateHome,
   onNavigateFriends,
   onNavigateWallet,
-  onNavigateLeaderboards,
   onNavigatePolicy,
 }: ProfilePageProps) {
   const { t } = useTranslation()
@@ -75,7 +73,6 @@ export default function ProfilePage({
           onNavigateProfile={() => {}}
           onNavigateFriends={onNavigateFriends}
           onNavigateWallet={onNavigateWallet}
-          onNavigateLeaderboards={onNavigateLeaderboards}
         />
         <main className="ac-main ac-main--narrow">
           <h1 style={{ margin: '0 0 var(--space-4)', fontSize: 'var(--font-size-2xl)' }}>
@@ -100,7 +97,6 @@ export default function ProfilePage({
         onNavigateProfile={() => {}}
         onNavigateFriends={onNavigateFriends}
         onNavigateWallet={onNavigateWallet}
-        onNavigateLeaderboards={onNavigateLeaderboards}
       />
       <main className="ac-main ac-main--narrow">
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-5)', marginBottom: 'var(--space-8)' }}>

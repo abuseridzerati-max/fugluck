@@ -25,7 +25,6 @@ const MatchPage = lazy(() => import('./pages/MatchPage'))
 const AdminConsolePage = lazy(() => import('./admin/AdminConsolePage'))
 const CompetitionsPage = lazy(() => import('./pages/CompetitionsPage'))
 const HistoryPage = lazy(() => import('./pages/HistoryPage'))
-const LeaderboardsPage = lazy(() => import('./pages/LeaderboardsPage'))
 const FriendsPage = lazy(() => import('./pages/FriendsPage'))
 const HelpCenterPage = lazy(() => import('./pages/HelpCenterPage'))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
@@ -78,7 +77,6 @@ type View =
   | `game:${string}`
   | `game-competitions:${string}`
   | 'history'
-  | 'leaderboards'
   | 'profile'
   | 'friends'
   | 'wallet'
@@ -147,7 +145,7 @@ function getViewFromPath(pathname: string, search = ''): View {
   }
 
   if (cleanPath === '/history') return 'history'
-  if (cleanPath === '/leaderboards') return 'leaderboards'
+  if (cleanPath === '/leaderboards') return 'home'
   if (cleanPath === '/profile') return 'profile'
   if (cleanPath === '/friends') return 'friends'
   if (cleanPath === '/wallet') return 'wallet'
@@ -185,8 +183,6 @@ function getPathForView(view: View): string {
   switch (view) {
     case 'history':
       return '/history'
-    case 'leaderboards':
-      return '/leaderboards'
     case 'profile':
       return '/profile'
     case 'friends':
@@ -313,8 +309,6 @@ function AppShell() {
     switch (targetView) {
       case 'history':
         return t('meta.titleHistory')
-      case 'leaderboards':
-        return 'Leaderboards | Fugluck'
       case 'profile':
         return t('meta.titleProfile')
       case 'friends':
@@ -641,7 +635,6 @@ function AppShell() {
           onNavigateProfile={() => navigateTo('profile')}
           onNavigateFriends={() => navigateTo('friends')}
           onNavigateWallet={() => navigateTo('wallet')}
-          onNavigateLeaderboards={() => navigateTo('leaderboards')}
           onNavigateHistory={() => navigateTo('history')}
           onNavigatePolicy={(path) => navigateTo(getViewFromPath(path))}
         />
@@ -651,17 +644,8 @@ function AppShell() {
           onNavigateProfile={() => navigateTo('profile')}
           onNavigateFriends={() => navigateTo('friends')}
           onNavigateWallet={() => navigateTo('wallet')}
-          onNavigateLeaderboards={() => navigateTo('leaderboards')}
           onNavigateHistory={() => navigateTo('history')}
           onLaunchCompetition={handleLaunchCompetition}
-          onNavigatePolicy={(path) => navigateTo(getViewFromPath(path))}
-        />
-      ) : view === 'leaderboards' ? (
-        <LeaderboardsPage
-          onNavigateHome={() => navigateTo('home')}
-          onNavigateProfile={() => navigateTo('profile')}
-          onNavigateFriends={() => navigateTo('friends')}
-          onNavigateWallet={() => navigateTo('wallet')}
           onNavigatePolicy={(path) => navigateTo(getViewFromPath(path))}
         />
       ) : view === 'profile' ? (
@@ -669,7 +653,6 @@ function AppShell() {
           onNavigateHome={() => navigateTo('home')}
           onNavigateFriends={() => navigateTo('friends')}
           onNavigateWallet={() => navigateTo('wallet')}
-          onNavigateLeaderboards={() => navigateTo('leaderboards')}
           onNavigatePolicy={(path) => navigateTo(getViewFromPath(path))}
         />
       ) : view === 'wallet' ? (
@@ -745,7 +728,6 @@ function AppShell() {
           onNavigateProfile={() => navigateTo('profile')}
           onNavigateFriends={() => navigateTo('friends')}
           onNavigateWallet={() => navigateTo('wallet')}
-          onNavigateLeaderboards={() => navigateTo('leaderboards')}
           onNavigatePolicy={(path) => navigateTo(getViewFromPath(path))}
           initialAuthModalMode={view === 'login' ? 'login' : view === 'signup' ? 'signup' : undefined}
         />

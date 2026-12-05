@@ -10,7 +10,6 @@ export default function HistoryPage({
   onNavigateProfile,
   onNavigateFriends,
   onNavigateWallet,
-  onNavigateLeaderboards,
   onNavigateHistory,
   onLaunchCompetition,
   onNavigatePolicy,
@@ -19,7 +18,6 @@ export default function HistoryPage({
   onNavigateProfile: () => void
   onNavigateFriends: () => void
   onNavigateWallet: () => void
-  onNavigateLeaderboards?: () => void
   onNavigateHistory?: () => void
   onLaunchCompetition: (gameId: string, template: CompetitionTemplate) => void
   onNavigatePolicy?: (path: string) => void
@@ -34,7 +32,6 @@ export default function HistoryPage({
         onNavigateProfile={onNavigateProfile}
         onNavigateFriends={onNavigateFriends}
         onNavigateWallet={onNavigateWallet}
-        onNavigateLeaderboards={onNavigateLeaderboards}
         onNavigateHistory={onNavigateHistory}
       />
       <main className="competition-page ac-main">

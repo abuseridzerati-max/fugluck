@@ -190,11 +190,14 @@ check(
 
 // 7. Client architectural invariants
 const navbarSrc = readUtf8("packages/client/src/components/Navbar.tsx");
-const navLinksMatch = navbarSrc.match(/className="ac-nav__links"[\s\S]*?<\/div>/);
+const navLeftMatch = navbarSrc.match(/className="ac-nav__left"[\s\S]*?<\/div>/);
 check(
-  "Navbar primary .ac-nav__links stays clean of standalone Friends/Invites buttons",
-  Boolean(navLinksMatch) &&
-    !/navigation\.friends|navigation\.invites|\bFriends\b|\bInvites\b/.test(navLinksMatch![0]),
+  "Navbar left side stays clean (brand logo only; no standalone Home, Leaderboards, Friends, or Invites buttons)",
+  Boolean(navLeftMatch) &&
+    !navbarSrc.includes("ac-nav__links") &&
+    !/navigation\.home|navigation\.friends|navigation\.invites|leaderboards\.title|\bLeaderboards\b|\bFriends\b|\bInvites\b/.test(
+      navLeftMatch![0],
+    ),
 );
 
 const matchLoaderSrc = readUtf8("packages/client/src/game-loader/MatchLoader.tsx");

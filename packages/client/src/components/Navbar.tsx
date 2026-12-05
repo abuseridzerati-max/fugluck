@@ -11,9 +11,8 @@ type NavbarProps = {
   onNavigateProfile: () => void
   onNavigateFriends?: () => void
   onNavigateWallet?: () => void
-  onNavigateLeaderboards?: () => void
   onNavigateHistory?: () => void
-  activePage?: 'home' | 'competitions' | 'leaderboards' | 'wallet' | 'profile' | 'friends' | 'history'
+  activePage?: 'home' | 'competitions' | 'wallet' | 'profile' | 'friends' | 'history'
 }
 
 export default function Navbar({
@@ -21,7 +20,6 @@ export default function Navbar({
   onNavigateProfile,
   onNavigateFriends,
   onNavigateWallet,
-  onNavigateLeaderboards,
   onNavigateHistory,
   activePage,
 }: NavbarProps) {
@@ -73,18 +71,6 @@ export default function Navbar({
             </span>
             <span>Fugluck</span>
           </button>
-
-          <div className="ac-nav__links">
-            {onNavigateLeaderboards && (
-              <button
-                type="button"
-                className={`ac-nav__link${activePage === 'leaderboards' ? ' ac-nav__link--active' : ''}`}
-                onClick={onNavigateLeaderboards}
-              >
-                <span>{t('leaderboards.title', { defaultValue: 'Leaderboards' })}</span>
-              </button>
-            )}
-          </div>
         </div>
 
         <div className="ac-nav__right">

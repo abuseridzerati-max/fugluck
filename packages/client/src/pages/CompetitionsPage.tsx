@@ -26,7 +26,6 @@ export default function CompetitionsPage({
   onNavigateProfile,
   onNavigateFriends,
   onNavigateWallet,
-  onNavigateLeaderboards,
   onNavigateHistory,
   onNavigatePolicy,
 }: {
@@ -38,7 +37,6 @@ export default function CompetitionsPage({
   onNavigateProfile: () => void
   onNavigateFriends: () => void
   onNavigateWallet: () => void
-  onNavigateLeaderboards?: () => void
   onNavigateHistory?: () => void
   onNavigatePolicy?: (path: string) => void
 }) {
@@ -46,7 +44,6 @@ export default function CompetitionsPage({
   const { user, refreshUser } = useAuth()
   const { bests } = usePersonalBests()
   const showSandboxGel = canViewSandboxGelUi(user)
-  const [sectionTab, setSectionTab] = useState<'tournaments' | 'leaderboards'>('tournaments')
   const [mode, setMode] = useState<'COINS' | 'GEL'>('COINS')
   const activeMode: 'COINS' | 'GEL' = showSandboxGel ? mode : 'COINS'
   const [showPvpModal, setShowPvpModal] = useState(false)
@@ -54,7 +51,6 @@ export default function CompetitionsPage({
   const [fundingError, setFundingError] = useState(false)
 
   useEffect(() => {
-    setSectionTab('tournaments')
     setShowPvpModal(false)
   }, [gameId])
 
@@ -86,7 +82,6 @@ export default function CompetitionsPage({
         onNavigateProfile={onNavigateProfile}
         onNavigateFriends={onNavigateFriends}
         onNavigateWallet={onNavigateWallet}
-        onNavigateLeaderboards={onNavigateLeaderboards}
         onNavigateHistory={onNavigateHistory}
       />
       <main className="competition-page ac-main">
@@ -180,77 +175,54 @@ export default function CompetitionsPage({
             <h2>{t('gameHub.tournamentsHeading', { game: gameTitle, defaultValue: `${gameTitle} Tournaments` })}</h2>
             <p>{t('gameHub.tournamentsSub', { game: gameTitle, defaultValue: `Server-verified knockout brackets exclusively for ${gameTitle}.` })}</p>
           </div>
-          <div className="competition-filters" role="tablist" aria-label={t('competition.title')}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={sectionTab === 'tournaments'}
-              className={`ac-pill${sectionTab === 'tournaments' ? ' ac-pill--active' : ''}`}
-              onClick={() => setSectionTab('tournaments')}
-            >
-              {t('competition.title')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={sectionTab === 'leaderboards'}
-              className={`ac-pill${sectionTab === 'leaderboards' ? ' ac-pill--active' : ''}`}
-              onClick={() => setSectionTab('leaderboards')}
-            >
-              {t('leaderboards.title', { defaultValue: 'Leaderboards' })}
-            </button>
-            {showSandboxGel && sectionTab === 'tournaments' && (['COINS', 'GEL'] as const).map((next) => (
-              <button
-                key={next}
-                type="button"
-                aria-pressed={activeMode === next}
-                className={`ac-pill${activeMode === next ? ' ac-pill--active' : ''}`}
-                onClick={() => setMode(next)}
-              >
-                {t(`competition.modes.${next}`)}
-              </button>
-            ))}
-          </div>
+          {showSandboxGel && (
+            <div className="competition-filters" role="group" aria-label={t('competition.title')}>
+              {(['COINS', 'GEL'] as const).map((next) => (
+                <button
+                  key={next}
+                  type="button"
+                  aria-pressed={activeMode === next}
+                  className={`ac-pill${activeMode === next ? ' ac-pill--active' : ''}`}
+                  onClick={() => setMode(next)}
+                >
+                  {t(`competition.modes.${next}`)}
+                </button>
+              ))}
+            </div>
+          )}
         </header>
 
-        {sectionTab === 'leaderboards' ? (
-          <>
-            <RecentWinnersFeed limit={8} gameId={gameId} hideWhenEmpty />
-            <div style={{ marginTop: 'var(--space-5)' }}>
-              <LeaderboardPanel initialGameId={gameId} lockedGameId={gameId} limit={15} />
+        <RecentWinnersFeed limit={6} gameId={gameId} hideWhenEmpty />
+
+        {activeMode === 'COINS' ? (
+          <aside className="competition-notice is-coins">
+            <div>
+              <strong>{t('competition.coinsLabel')}</strong>
+              <p>{t('competition.coinsNotice')}</p>
             </div>
-          </>
+            {user && <span className="competition-coins-balance">{user.balances.coins.toLocaleString()} COINS</span>}
+          </aside>
         ) : (
-          <>
-            <RecentWinnersFeed limit={6} gameId={gameId} hideWhenEmpty />
-
-            {activeMode === 'COINS' ? (
-              <aside className="competition-notice is-coins">
-                <div>
-                  <strong>{t('competition.coinsLabel')}</strong>
-                  <p>{t('competition.coinsNotice')}</p>
-                </div>
-                {user && <span className="competition-coins-balance">{user.balances.coins.toLocaleString()} COINS</span>}
-              </aside>
-            ) : (
-              <aside className="competition-notice">
-                <div>
-                  <strong>{t('competition.testLabel')}</strong>
-                  <p>{t('competition.testNotice')}</p>
-                </div>
-                {user && (
-                  <button type="button" className="ac-btn ac-btn--secondary" disabled={funding} onClick={addTestFunds}>
-                    {t(funding ? 'competition.addingTestFunds' : 'competition.addTestFunds')}
-                  </button>
-                )}
-              </aside>
+          <aside className="competition-notice">
+            <div>
+              <strong>{t('competition.testLabel')}</strong>
+              <p>{t('competition.testNotice')}</p>
+            </div>
+            {user && (
+              <button type="button" className="ac-btn ac-btn--secondary" disabled={funding} onClick={addTestFunds}>
+                {t(funding ? 'competition.addingTestFunds' : 'competition.addTestFunds')}
+              </button>
             )}
-
-            {activeMode === 'GEL' && fundingError && <p role="alert">{t('competition.fundsError')}</p>}
-
-            <CompetitionCatalog currency={activeMode} gameId={gameId} hideGameHeader />
-          </>
+          </aside>
         )}
+
+        {activeMode === 'GEL' && fundingError && <p role="alert">{t('competition.fundsError')}</p>}
+
+        <CompetitionCatalog currency={activeMode} gameId={gameId} hideGameHeader />
+
+        <div style={{ marginTop: 'var(--space-6)' }}>
+          <LeaderboardPanel initialGameId={gameId} lockedGameId={gameId} gameTitle={gameTitle} limit={10} />
+        </div>
       </main>
       <Footer onNavigate={onNavigatePolicy ?? onNavigateHome} />
 

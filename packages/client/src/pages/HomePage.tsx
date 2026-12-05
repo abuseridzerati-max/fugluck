@@ -16,7 +16,6 @@ type HomePageProps = {
   onNavigateProfile: () => void
   onNavigateFriends: () => void
   onNavigateWallet?: () => void
-  onNavigateLeaderboards?: () => void
   onNavigatePolicy?: (path: string) => void
   initialAuthModalMode?: 'login' | 'signup'
 }
@@ -28,7 +27,6 @@ export default function HomePage({
   onNavigateProfile,
   onNavigateFriends,
   onNavigateWallet,
-  onNavigateLeaderboards,
   onNavigatePolicy,
   initialAuthModalMode,
 }: HomePageProps) {
@@ -53,7 +51,6 @@ export default function HomePage({
         onNavigateProfile={onNavigateProfile}
         onNavigateFriends={onNavigateFriends}
         onNavigateWallet={onNavigateWallet}
-        onNavigateLeaderboards={onNavigateLeaderboards}
       />
       <main className="ac-main">
         {!user && (

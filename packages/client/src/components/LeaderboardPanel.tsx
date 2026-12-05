@@ -7,11 +7,17 @@ import { TrophyIcon } from './icons'
 type LeaderboardPanelProps = {
   initialGameId?: string
   lockedGameId?: string
+  gameTitle?: string
   limit?: number
 }
 
-export default function LeaderboardPanel({ initialGameId = 'all', lockedGameId, limit = 10 }: LeaderboardPanelProps) {
-  const { t, i18n } = useTranslation()
+export default function LeaderboardPanel({
+  initialGameId = 'all',
+  lockedGameId,
+  gameTitle,
+  limit = 10,
+}: LeaderboardPanelProps) {
+  const { t } = useTranslation()
   const [selectedGame, setSelectedGame] = useState<string>(lockedGameId ?? initialGameId)
   const [entries, setEntries] = useState<LeaderboardEntry[]>([])
   const [loading, setLoading] = useState(true)
@@ -47,15 +53,18 @@ export default function LeaderboardPanel({ initialGameId = 'all', lockedGameId, 
     }
   }, [effectiveGame, limit])
 
-  const locale = i18n.resolvedLanguage || 'en'
+  const locale = 'en'
+  const heading = gameTitle
+    ? `${gameTitle} ${t('leaderboards.topPlayers', { defaultValue: 'Top Players' })}`
+    : t('leaderboards.title', { defaultValue: 'Top Players' })
 
   return (
-    <section className="ac-panel ac-leaderboard" aria-label={t('leaderboards.title', { defaultValue: 'Leaderboards' })}>
+    <section className="ac-panel ac-leaderboard" aria-label={heading}>
       <div className="ac-leaderboard__head">
         <div>
           <div className="ac-section-title-group">
             <TrophyIcon size={16} />
-            <h2 className="ac-section-title">{t('leaderboards.title', { defaultValue: 'Leaderboards' })}</h2>
+            <h2 className="ac-section-title">{heading}</h2>
           </div>
           <p className="ac-section-sub" style={{ marginTop: 4 }}>
             {t('leaderboards.subtitle', { defaultValue: 'Top players ranked by highest verified score and tournament wins.' })}
