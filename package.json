@@ -33,6 +33,7 @@
     "test:tournament-authority": "tsx scripts/tournament-authority-check.ts",
     "test:security": "tsx scripts/security-boundary-check.ts",
     "test:proxy-rate-limit": "tsx scripts/proxy-rate-limit-check.ts",
+    "test:repo-invariants": "tsx scripts/repo-invariants-check.ts",
     "test:read-only": "node scripts/run-regression.mjs --read-only",
     "typecheck:tooling": "tsc -p scripts/tsconfig.json --noEmit"
   },

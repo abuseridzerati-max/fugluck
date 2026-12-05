@@ -3,6 +3,17 @@
   "plugins": ["react", "typescript", "oxc"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    "eslint/no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["@supabase/*", "**/lib/supabase", "**/lib/supabase.*"],
+            "message": "Auth uses HttpOnly server session cookies (/api/auth/me), not client-side Supabase."
+          }
+        ]
+      }
+    ]
   }
 }

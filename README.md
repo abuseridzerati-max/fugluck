@@ -14,8 +14,8 @@ Real-money payments, deposits, withdrawals, and commercial competitions remain h
 | `packages/server/` | Express + Socket.IO + Drizzle ORM / PostgreSQL backend (`@fugluck/server`), Level 3 authority runtime, matchmaking, and double-entry ledgers. |
 | `packages/shared/` | Shared TypeScript protocol types, currency/tournament rules, game registry, and policy versions (`@fugluck/shared`). |
 | `packages/theme/` | Shared design tokens and category colors (`@fugluck/theme`). |
-| `games/` | 6 active `1280×720` fixed-timestep browser games (`@fugluck/games`): **2 Level 3 Competition-Certified** (`space-blaster`, `cyber-hopper`) and **4 Casual / Practice** (`neon-runner`, `pixel-ninja-dash`, `speed-trivia`, `tf-sprint`). |
-| `scripts/` | 56 automated verification suites (`npm test`) covering schema parity, authority, accounting, security, tournaments, i18n, and UI contracts. |
+| `games/` | 12 active `1280×720` fixed-timestep browser games (`@fugluck/games`), all Level 3 Competition-Certified; canonical manifest lives in `packages/shared/src/games/registry.ts`. |
+| `scripts/` | Automated verification suites (`scripts/*-check.ts`, auto-discovered by `npm test`) covering schema parity, authority, accounting, security, tournaments, i18n, repo invariants, and UI contracts. |
 | `docs/` | Living engineering, deployment, and legal-readiness documentation. |
 
 ---
@@ -49,7 +49,7 @@ npm run typecheck
 # Client lint
 npm --workspace=@fugluck/client run lint
 
-# Full 56-script isolated regression suite (requires explicit loopback TEST_DATABASE_URL)
+# Full isolated regression suite (auto-discovers all scripts/*-check.ts; requires explicit loopback TEST_DATABASE_URL)
 npm test
 
 # Read-only checks only (no database writes)
@@ -60,6 +60,6 @@ npm run test:read-only
 
 ## Living Documentation
 
-- **[Architecture & Games](docs/ARCHITECTURE.md)** — Level 3 server authority, all 6 games & certification status, dual-currency isolation (`COINS` vs. `TEST GEL`), knockout bracket rules, and `Asia/Tbilisi` monthly allowance resets.
+- **[Architecture & Games](docs/ARCHITECTURE.md)** — Level 3 server authority, the 12 certified games (`GAME_MANIFESTS`), dual-currency isolation (`COINS` vs. `TEST GEL`), knockout bracket rules, and `Asia/Tbilisi` monthly allowance resets.
 - **[Deployment Runbook](docs/DEPLOYMENT.md)** — Staging/Production setup, database backup & Drizzle migration checklist, environment variables, and Vercel/Render safety guards.
 - **[Legal & Launch Readiness](docs/LEGAL_REVIEW_REQUIRED.md)** — Open regulatory, operator, privacy, translation, and payment/KYC gates required before commercial real-money launch.

@@ -17,16 +17,10 @@ For competition-certified games, gameplay is **not** validated by trusting brows
 
 ## 2. Game Catalog & Certification Status
 
-All 6 active games run at a fixed 60 FPS timestep against the canonical `1280×720` virtual viewport (`packages/shared/src/gameModule.ts` & `packages/shared/src/competitions.ts`):
+All **12** registered games in `GAME_MANIFESTS` (`packages/shared/src/games/registry.ts`) run at a fixed 60 FPS timestep against the canonical `1280×720` virtual viewport (`VIRTUAL_VIEWPORT` in `packages/shared/src/gameModule.ts`) and are **Level 3 Competition-Certified** across practice, casual Coins, and knockout tournaments.
 
-| Game | ID | Directory | Practice & Casual Coins | Coins Knockout & TEST GEL Competition |
-|---|---|---|---|---|
-| **Space Blaster** | `space-blaster` | `games/space-blaster/` | Active | **Level 3 Certified** (`space-blaster-rv001-v1`) |
-| **Cyber Hopper** | `cyber-hopper` | `games/cyber-hopper/` | Active | **Level 3 Certified** (`cyber-hopper-rv001-v1`) |
-| **Neon Runner** | `neon-runner` | `games/neon-runner/` | Active | Not certified |
-| **Pixel Ninja Dash** | `pixel-ninja-dash` | `games/pixel-ninja-dash/` | Active | Not certified |
-| **Speed Trivia Clash** | `speed-trivia` | `games/speed-trivia/` | Active | Out of prize scope |
-| **True / False Sprint** | `tf-sprint` | `games/tf-sprint/` | Active | Out of prize scope |
+- **Single source of truth:** `packages/shared/src/games/registry.ts` (`GAME_MANIFESTS`), paired with `packages/client/src/games/registry.ts` (`CLIENT_GAME_PLUGINS`) and `packages/server/src/games/registry.ts` (`SERVER_GAME_PLUGINS`).
+- **Automated parity:** `scripts/game-plugin-contract-check.ts`, `scripts/game-module-lifecycle-check.ts`, `scripts/canvas-render-check.ts`, and `scripts/determinism-check.ts` enforce manifest, viewport, rendering, and server-plugin contract parity for every game.
 
 ---
 
@@ -50,7 +44,7 @@ Fugluck maintains **strict schema, accounting, and UI separation** between its t
 
 ## 4. Knockout Tournament Rules
 
-Both certified games (`Space Blaster`, `Cyber Hopper`) share the server-authoritative single-elimination knockout engine (`packages/server/src/competitions/tournamentService.ts` & `tournamentRules.ts`):
+All certified games share the server-authoritative single-elimination knockout engine (`packages/server/src/competitions/tournamentService.ts` & `packages/server/src/competitions/tournamentRules.ts`):
 
 - **Coins Knockout Tournaments (`currency = 'COINS'`):**
   - **Brackets:** 2, 4, 8, and 16-player `STANDARD` knockout formats (`100 Coins` entry, `0%` rake, `100%` of pot to champion: `200 / 400 / 800 / 1,600 Coins`).
