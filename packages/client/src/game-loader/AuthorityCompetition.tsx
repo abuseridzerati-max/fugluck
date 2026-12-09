@@ -43,6 +43,8 @@ import { LexiDuelMatch } from './LexiDuelMatch'
 import { PeakGuessMatch } from './PeakGuessMatch'
 import { TurnBasedPvpMatch } from './TurnBasedPvpMatch'
 
+export const DISMISSED_COMPETITION_KEY = 'fugluck_dismissed_competition'
+
 /** Competition renderer: never calls engine.update and never submits a final score. */
 export type CompetitionLobbyState = { instance:PlayerCompetition|null; status:string; canCancel:boolean; cancel:()=>void; retry:()=>void }
 export function AuthorityCompetition({ gameId = 'space-blaster', templateId, template, onExit, onComplete, renderLobby, onCancelled }: { gameId?: string; templateId: string; template?: CompetitionTemplate; onExit: () => void; onComplete?:()=>void; renderLobby?:(state:CompetitionLobbyState)=>ReactNode; onCancelled?:()=>void }) {
@@ -51,6 +53,9 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
   const connection = useRef<Socket<ServerToClientEvents, ClientToServerEvents> | null>(null)
   const binding = useRef<AuthorityBinding | null>(null)
   const waitingInstance = useRef<string | null>(null)
+  const activeInstanceIdRef = useRef<string | null>(null)
+  const exitedRef = useRef(false)
+  const [confirmForfeit, setConfirmForfeit] = useState(false)
   const controls = useRef({ left:false,right:false,up:false,down:false,fire:false })
   const keyControls = useRef({ left:false,right:false,up:false,down:false,fire:false })
   const activePointers = useRef(new Map<number, 'left'|'right'|'up'|'down'|'fire'>())
@@ -157,17 +162,20 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
     window.addEventListener('resize', syncCanvasBacking)
     const storageKey=`authority:${templateId}`
     let instanceId:string|null=sessionStorage.getItem(storageKey), seq=0, snapshot:AuthoritySnapshot|null=null, complete=false, pendingRecovery=false
+    activeInstanceIdRef.current=instanceId
+    exitedRef.current=false
     let presentation=new AuthorityPresentation(), animation=0, diagnosticStarted=0, lastStatus=''
     let reading:AbortController|null=null, ticketRequest:AbortController|null=null, disposed=false, completionReported=false, currentStatus:string|undefined, authFailure:string|undefined
     const reportComplete=()=>{if(!completionReported){completionReported=true;finish.current?.()}}
     const readInstance=async()=>{
-      if(!instanceId||reading)return
+      if(!instanceId||reading||exitedRef.current)return
       const controller=new AbortController();reading=controller
       const timeout=window.setTimeout(()=>controller.abort(),6000)
       try {
         const result=await apiFetch<{instance:PlayerCompetition}>(`/api/competitions/instances/${encodeURIComponent(instanceId)}`,{signal:controller.signal})
-        if(disposed)return
+        if(disposed||exitedRef.current)return
         currentStatus=result.instance.status
+        activeInstanceIdRef.current=result.instance.id
         setInstance(result.instance)
         setCanCancel(!binding.current&&!pvpActiveRef.current&&result.instance.status==='PENDING_ENTRANTS'&&result.instance.participants.some(p=>p.userId===userId.current))
         if(['SETTLED','CANCELLED','VOIDED'].includes(result.instance.status)||result.instance.tournament?.playerState==='ELIMINATED') {
@@ -176,13 +184,17 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
           } else {
             complete=true;pvpActiveRef.current=false;pvpMatchIdRef.current=null;setPvpMatch(null);setTerminal(true);setActive(false);setCanCancel(false);sessionStorage.removeItem(storageKey);neutral();reportComplete()
           }
-        } else if(!binding.current&&!pvpActiveRef.current&&result.instance.status==='PENDING_ENTRANTS')say('waiting')
-        else if(!binding.current&&!pvpActiveRef.current&&['LOCKED','ACTIVE'].includes(result.instance.status)){
+        } else if(!binding.current&&!pvpActiveRef.current&&result.instance.status==='PENDING_ENTRANTS'){
+          if(result.instance.currentParticipants>=result.instance.participantCapacity){
+            pendingRecovery=true;setEnteredPlay(true);say('starting')
+          } else say('waiting')
+        } else if(!binding.current&&!pvpActiveRef.current&&['LOCKED','ACTIVE'].includes(result.instance.status)){
           pendingRecovery=true
+          setEnteredPlay(true)
           if(socket.connected)socket.emit('authority:resume',{instanceId})
           say(result.instance.tournament&&result.instance.status==='ACTIVE'&&result.instance.tournament.playerState==='WAITING'?'knockout.nextRound':'starting')
-        } else if(!binding.current&&!pvpActiveRef.current&&result.instance.tournament){pendingRecovery=true;say('knockout.nextRound')}
-      } catch { if(!disposed&&!complete&&!binding.current&&!pvpActiveRef.current)say('waitingRetry') }
+        } else if(!binding.current&&!pvpActiveRef.current&&result.instance.tournament){pendingRecovery=true;setEnteredPlay(true);say('knockout.nextRound')}
+      } catch { if(!disposed&&!exitedRef.current&&!complete&&!binding.current&&!pvpActiveRef.current)say('waitingRetry') }
       finally {window.clearTimeout(timeout);reading=null}
     }
     refreshInstance.current=()=>{if(!socket.connected)socket.connect();else void readInstance()}
@@ -205,9 +217,10 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       else socket.emit('competition:join',{templateId})
     })
     socket.on('competition:joined',p=>{
-      instanceId=p.instanceId;waitingInstance.current=p.instanceId;sessionStorage.setItem(storageKey,p.instanceId)
+      if(exitedRef.current)return
+      instanceId=p.instanceId;activeInstanceIdRef.current=p.instanceId;waitingInstance.current=p.instanceId;sessionStorage.setItem(storageKey,p.instanceId)
       if(!binding.current&&!pvpActiveRef.current){
-        if(p.currentParticipants>=p.participantCapacity){pendingRecovery=true;say('starting')}
+        if(p.currentParticipants>=p.participantCapacity){pendingRecovery=true;setEnteredPlay(true);say('starting')}
         else say('waiting')
       }
       void readInstance();void refresh.current()
@@ -228,7 +241,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
     }
     flushRevealRef.current=()=>{const kind=pendingRevealRef.current;if(kind)commitReveal(kind)}
     socket.on('competition:matched',p=>{
-      if(complete)return
+      if(complete||exitedRef.current)return
       clearRevealHold()
       pvpActiveRef.current=true
       pvpMatchIdRef.current=p.matchId
@@ -236,6 +249,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       pendingRecovery=false
       waitingInstance.current=null
       instanceId=p.instanceId
+      activeInstanceIdRef.current=p.instanceId
       sessionStorage.setItem(storageKey,p.instanceId)
       setCanCancel(false)
       setHasSession(true)
@@ -312,7 +326,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       void readInstance()
       if(p.code==='CONTROLLER_REPLACED') {socket.disconnect();setActive(false)}
     })
-    socket.on('authority:session',p=>{if(complete)return;binding.current=p;pendingRecovery=false;setHasSession(true);setEnteredPlay(true);waitingInstance.current=null;setCanCancel(false);instanceId=p.instanceId;sessionStorage.setItem(storageKey,p.instanceId);seq=0;snapshot=null;neutral();presentation=new AuthorityPresentation();socket.emit('authority:ready',p);void readInstance()})
+    socket.on('authority:session',p=>{if(complete||exitedRef.current)return;binding.current=p;pendingRecovery=false;setHasSession(true);setEnteredPlay(true);waitingInstance.current=null;setCanCancel(false);instanceId=p.instanceId;activeInstanceIdRef.current=p.instanceId;sessionStorage.setItem(storageKey,p.instanceId);seq=0;snapshot=null;neutral();presentation=new AuthorityPresentation();socket.emit('authority:ready',p);void readInstance()})
     socket.on('authority:snapshot',p=>{
       if(complete)return
       const received=performance.now()
@@ -682,9 +696,12 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
   }, [])
   const terms=instance??template
   const isLivePvp=Boolean(pvpMatch&&!terminal)
-  const preparing=hasSession&&!isLivePvp&&!active&&!terminal&&(status==='starting'||status==='countdown')
-  const isFullscreenActive=Boolean(hasSession&&!terminal&&(isLivePvp||active||preparing))
+  const isStartingOrCountdown=!isLivePvp&&!active&&!terminal&&(status==='starting'||status==='countdown')
+  const isFullscreenActive=Boolean(enteredPlay||hasSession||isLivePvp||terminal)
   const inLobby=Boolean(renderLobby&&!enteredPlay&&!terminal)
+  const isInterRoundWaiting=Boolean(isFullscreenActive&&!terminal&&!isLivePvp&&!active&&!isStartingOrCountdown)
+  const showArcadeCanvas=Boolean(hasSession&&active&&!terminal&&!isStartingOrCountdown&&!isLivePvp)
+  const showArcadeControls=showArcadeCanvas
   const cancel=()=>{if(waitingInstance.current)connection.current?.emit('competition:cancel',{instanceId:waitingInstance.current})}
   const roundLabel=instance?.tournament?.currentMatch?.roundName
     ? t(`competition.knockout.rounds.${instance.tournament.currentMatch.roundName}`, { defaultValue: instance.tournament.currentMatch.roundName })
@@ -692,6 +709,51 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
   const tournamentBadge=roundLabel
     ? `${t('competition.title', { defaultValue: 'Tournament' })} · ${roundLabel}`
     : t('competition.title', { defaultValue: 'Tournament' })
+
+  const handleExit = useCallback(() => {
+    exitedRef.current = true
+    const dismissedId = activeInstanceIdRef.current ?? instance?.id ?? null
+    if (dismissedId) {
+      try {
+        sessionStorage.setItem(DISMISSED_COMPETITION_KEY, dismissedId)
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setConfirmForfeit(false)
+    setEnteredPlay(false)
+    setHasSession(false)
+    setActive(false)
+    setPvpMatch(null)
+    setTerminal(false)
+    setInstance(null)
+    binding.current = null
+    waitingInstance.current = null
+    pvpActiveRef.current = false
+    pvpMatchIdRef.current = null
+    connection.current?.disconnect()
+    onExit()
+  }, [instance?.id, onExit])
+
+  const handleArcadeForfeit = useCallback(() => {
+    if (!active || isLivePvp || !binding.current) return
+    if (!confirmForfeit) {
+      setConfirmForfeit(true)
+      return
+    }
+    setConfirmForfeit(false)
+    connection.current?.emit('authority:forfeit', binding.current)
+  }, [active, isLivePvp, confirmForfeit])
+
+  useEffect(() => {
+    if (!confirmForfeit) return
+    if (!active || terminal || isLivePvp) {
+      setConfirmForfeit(false)
+      return
+    }
+    const timer = window.setTimeout(() => setConfirmForfeit(false), 4_000)
+    return () => window.clearTimeout(timer)
+  }, [confirmForfeit, active, terminal, isLivePvp])
 
   useEffect(()=>{
     if(!isFullscreenActive)return
@@ -712,12 +774,31 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
         <div className="competition-play__header-left">
           <span className="competition-play__title">{gameTitle}</span>
           <span className="competition-play__badge">{tournamentBadge}</span>
-          {!isLivePvp&&!preparing&&<p role="status" className="competition-play__status-inline">{t(`competition.${status}`,{count:countdown,amount:moneyLabel(terms?.entryFeeMinor??0,terms?.currency)})}</p>}
+          {!isLivePvp&&!isStartingOrCountdown&&!isInterRoundWaiting&&!terminal&&<p role="status" className="competition-play__status-inline">{t(`competition.${status}`,{count:countdown,amount:moneyLabel(terms?.entryFeeMinor??0,terms?.currency)})}</p>}
         </div>
-        <div className="competition-play__header-actions">
-          {active&&!isLivePvp&&<button type="button" className="ac-btn ac-btn--secondary" style={{padding:'var(--space-1) var(--space-3)',minHeight:34,fontSize:12}} onClick={()=>{if(binding.current)connection.current?.emit('authority:forfeit',binding.current)}}>{t('competition.forfeit')}</button>}
-          <button type="button" className="ac-btn ac-btn--ghost" style={{padding:'var(--space-1) var(--space-4)',minHeight:34,fontSize:12}} onClick={onExit}>{t(active?'competition.leaveActive':'competition.backToCompetitions')}</button>
-        </div>
+        {!terminal && (
+          <div className="competition-play__header-actions">
+            {active && !isLivePvp ? (
+              <button
+                type="button"
+                className={`ac-btn ${confirmForfeit ? 'competition-play__forfeit-confirm' : 'ac-btn--secondary'}`}
+                style={{ padding: 'var(--space-1) var(--space-3)', minHeight: 34, fontSize: 12 }}
+                onClick={handleArcadeForfeit}
+              >
+                {t(confirmForfeit ? 'competition.forfeitConfirm' : 'competition.forfeit')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ac-btn ac-btn--ghost"
+                style={{ padding: 'var(--space-1) var(--space-4)', minHeight: 34, fontSize: 12 }}
+                onClick={handleExit}
+              >
+                {t(active && isLivePvp ? 'competition.leaveActive' : 'competition.backToCompetitions')}
+              </button>
+            )}
+          </div>
+        )}
       </header>
     ) : (
       <>
@@ -778,23 +859,89 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
           onContinue={() => flushRevealRef.current?.()}
         />
       )}
-      {isFullscreenActive&&preparing&&(
+      {isFullscreenActive&&isStartingOrCountdown&&(
         <div className="competition-play__overlay">
-          <div className="competition-waiting" style={{margin:0,width:'min(440px,100%)'}}>
+          <div className="competition-waiting competition-play__launch-card">
             <h2>{t('competition.status.full')}</h2>
             {instance&&<CompetitionPlayerSlots joined={instance.currentParticipants} capacity={instance.participantCapacity}/>}
-            <p role="status">{t(`competition.${status}`,{count:countdown})}</p>
+            {status === 'countdown' && countdown > 0 ? (
+              <div className="competition-launch-countdown" role="status">
+                <span className="competition-launch-countdown__num">{countdown}</span>
+                <span>{t('competition.countdown', { count: countdown })}</span>
+              </div>
+            ) : (
+              <div className="competition-launch-status" role="status" aria-live="polite">
+                <span className="competition-spinner" aria-hidden="true" />
+                <div className="competition-launch-status__text">
+                  <strong>{t('competition.startingMatch')}</strong>
+                  <span>{t('competition.starting')}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {isInterRoundWaiting&&(
+        <div className="competition-play__stage-scroll">
+          <div className="competition-play__wait-view">
+            <div className="competition-play__wait-card">
+              {!['waitingRetry', 'otherWindow'].includes(status) && (
+                <span className="competition-spinner competition-spinner--lg" aria-hidden="true" />
+              )}
+              <h2 role="status">
+                {t(`competition.${status}`, {
+                  count: countdown,
+                  amount: moneyLabel(terms?.entryFeeMinor ?? 0, terms?.currency),
+                })}
+              </h2>
+              {status === 'knockout.nextRound' && (
+                <p className="competition-play__wait-sub">{t('competition.knockout.waitingSub')}</p>
+              )}
+              {status === 'waitingRetry' && (
+                <button type="button" className="ac-btn ac-btn--secondary" onClick={() => refreshInstance.current?.()}>
+                  {t('competition.retry')}
+                </button>
+              )}
+            </div>
+            {instance?.tournament && (
+              <div className="competition-play__bracket-wrap">
+                <CompetitionBracket instance={instance} userId={user?.id} defaultOpen />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {isFullscreenActive&&terminal&&(
+        <div className="competition-play__stage-scroll">
+          <div className="competition-play__result-view">
+            <div className="competition-play__result-card">
+              <CompetitionResult instance={instance} userId={user?.id} onRetry={() => refreshInstance.current?.()} />
+            </div>
+            {instance?.tournament && (
+              <div className="competition-play__bracket-wrap">
+                <CompetitionBracket instance={instance} userId={user?.id} defaultOpen />
+              </div>
+            )}
+            <div className="competition-play__result-actions">
+              <button
+                type="button"
+                className="ac-btn ac-btn--primary competition-play__result-cta"
+                onClick={handleExit}
+              >
+                {t('competition.backToCompetitions')}
+              </button>
+            </div>
           </div>
         </div>
       )}
       <canvas
-        hidden={!hasSession||terminal||preparing||isLivePvp}
+        hidden={!showArcadeCanvas}
         ref={canvas}
         width={1280}
         height={720}
         className={isFullscreenActive?'competition-play__arcade-canvas ac-game-surface':'ac-game-surface'}
         aria-label={t('competition.liveCanvas',{game:gameTitle})}
-        style={{background:(gameId==='stack-tower'||gameId==='2048-blitz'||gameId==='neon-snake'||gameId==='minesweeper-sprint'||gameId==='brick-breaker'||gameId==='blitz-chess'||gameId==='connect-4'||gameId==='checkers')?'#070a10':gameId==='cyber-hopper'?'#060913':'#080d19',display:(!hasSession||terminal||preparing||isLivePvp)?'none':'block'}}
+        style={{background:(gameId==='stack-tower'||gameId==='2048-blitz'||gameId==='neon-snake'||gameId==='minesweeper-sprint'||gameId==='brick-breaker'||gameId==='blitz-chess'||gameId==='connect-4'||gameId==='checkers')?'#070a10':gameId==='cyber-hopper'?'#060913':'#080d19',display:showArcadeCanvas?'block':'none'}}
       onContextMenu={gameId==='minesweeper-sprint' ? e => e.preventDefault() : undefined}
       onPointerDown={gameId==='checkers' ? e => {
         if (!active || (e.pointerType === 'mouse' && e.button !== 0)) return
@@ -890,7 +1037,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       onLostPointerCapture={(gameId==='cyber-hopper' || gameId==='2048-blitz' || gameId==='neon-snake') ? e => { if (swipeState.current.pointerId === e.pointerId) swipeState.current.pointerId = null } : undefined}
     />
     </div>
-    {hasSession&&!terminal&&!preparing&&!isLivePvp&&<div className="competition-play-controls ac-game-surface">
+    {showArcadeControls&&<div className="competition-play-controls ac-game-surface">
       {gameId==='checkers' ? (
         <button
           type="button"
@@ -990,7 +1137,7 @@ export function AuthorityCompetition({ gameId = 'space-blaster', templateId, tem
       )}
     </div>}
     {!isFullscreenActive&&active&&!isLivePvp&&<button type="button" className="ac-btn ac-btn--secondary" onClick={()=>{if(binding.current)connection.current?.emit('authority:forfeit',binding.current)}}>{t('competition.forfeit')}</button>}
-    {!isFullscreenActive&&<button type="button" className="ac-btn ac-btn--ghost" onClick={onExit}>{t(active?'competition.leaveActive':'competition.backToCompetitions')}</button>}
+    {!isFullscreenActive&&<button type="button" className="ac-btn ac-btn--ghost" onClick={handleExit}>{t(active?'competition.leaveActive':'competition.backToCompetitions')}</button>}
     {!isFullscreenActive&&instance?.tournament&&<CompetitionBracket instance={instance} userId={user?.id}/>}
     {!isFullscreenActive&&template&&<CompetitionRules template={template}/>}
     {!isFullscreenActive&&diagnosticEnabled&&<details><summary>Staging connection diagnostics</summary>

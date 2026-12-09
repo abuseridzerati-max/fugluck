@@ -265,6 +265,7 @@
     "waitingPlayers_other": "Waiting for {{count}} players…",
     "waitingRetry": "We couldn't refresh this competition. Please retry.",
     "starting": "Competition full. Getting ready…",
+    "startingMatch": "Starting match…",
     "countdown": "Starting in {{count}}…",
     "runComplete": "Your run is complete. Waiting for the other result…",
     "recovering": "Confirming the competition status…",
@@ -287,6 +288,7 @@
     "liveCanvas": "Live {{game}} competition",
     "leaveCompetition": "Leave Competition",
     "forfeit": "Forfeit competition",
+    "forfeitConfirm": "Confirm forfeit?",
     "leaveActive": "Leave game (may forfeit)",
     "backToCompetitions": "Back to Competitions",
     "status": {
@@ -377,6 +379,7 @@
       "you": "You",
       "pendingPlayer": "Next winner",
       "nextRound": "Waiting for your next match",
+      "waitingSub": "Bracket updates automatically as other matches finish.",
       "rounds": {
         "ROUND_OF_16": "Round of 16",
         "QUARTERFINAL": "Quarterfinal",

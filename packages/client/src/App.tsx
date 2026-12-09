@@ -605,9 +605,14 @@ function AppShell() {
             }, 50)
           }}
           onExit={() => {
+            const competitionGameId = activeGame.matchMode?.kind === 'competition' ? activeGame.id : null
             clearActiveMatch()
             setActiveGame(null)
-            if (view === 'invite' || view.startsWith('game:')) navigateTo('home')
+            if (competitionGameId) {
+              navigateToGameCompetitions(competitionGameId)
+            } else if (view === 'invite' || view.startsWith('game:')) {
+              navigateTo('home')
+            }
           }}
         />
       ) : view.startsWith('game:') ? (

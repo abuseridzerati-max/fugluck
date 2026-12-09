@@ -65,9 +65,9 @@ export function CompetitionRules({ template }: { template: CompetitionTemplate }
     <div className="competition-policy-links"><a href="/rules" target="_blank" rel="noreferrer">{t('competition.rules')}</a><a href="/entry-fees-prizes" target="_blank" rel="noreferrer">{t('competition.entryPrizeDetails')}</a><a href="/fair-play" target="_blank" rel="noreferrer">{t('competition.fairPlay')}</a><a href="/terms" target="_blank" rel="noreferrer">{t('competition.terms')}</a>{isCoins ? <a href="/coins" target="_blank" rel="noreferrer">{t('competition.coinsDetails')}</a> : <a href="/sandbox-notice" target="_blank" rel="noreferrer">{t('competition.sandboxDetails')}</a>}</div>
   </details>
 }
-export function CompetitionBracket({ instance, userId }: { instance: PlayerCompetition; userId?: string }) {
+export function CompetitionBracket({ instance, userId, defaultOpen = false }: { instance: PlayerCompetition; userId?: string; defaultOpen?: boolean }) {
   const { t } = useTranslation(); const bracket = instance.tournament; if (!bracket) return null;
-  return <details className="competition-rules competition-bracket"><summary>{t('competition.knockout.bracket')}</summary>
+  return <details open={defaultOpen || undefined} className={`competition-rules competition-bracket${defaultOpen ? ' is-expanded' : ''}`}><summary>{t('competition.knockout.bracket')}</summary>
     {Array.from(new Set(bracket.matches.map(m => m.round))).map(round => <section key={round}><h3>{t(`competition.knockout.rounds.${bracket.matches.find(m => m.round === round)!.roundName}`)}</h3>
       <ul>{bracket.matches.filter(m => m.round === round).map(m => <li key={m.id} className={m.players.includes(userId ?? '') ? 'is-yours' : ''}>
         {m.players.map((id, i) => <span key={i}>{m.winnerUserId === id && id ? '★ ' : ''}{id === userId ? t('competition.knockout.you') : m.playerNames[i] ?? t('competition.knockout.pendingPlayer')}</span>)}

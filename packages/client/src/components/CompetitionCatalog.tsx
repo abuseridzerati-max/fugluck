@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { getGameManifest, getGameTitle, type CompetitionTemplate } from '@fugluck/shared'
 import { apiFetch } from '../lib/api'
 import { useAuth } from '../auth/AuthContext'
-import { AuthorityCompetition, type CompetitionLobbyState } from '../game-loader/AuthorityCompetition'
+import { AuthorityCompetition, DISMISSED_COMPETITION_KEY, type CompetitionLobbyState } from '../game-loader/AuthorityCompetition'
 import { catalogPresentation, joinBlockReason, moneyLabel, publicCompetitionStatus, type CatalogRoom } from '../lib/competitionPresentation'
 import AuthModal from './AuthModal'
 import GameArtwork from './GameArtwork'
@@ -49,6 +49,7 @@ export default function CompetitionCatalog({ gameId, currency = 'GEL', onClose, 
   const [activeTemplate, setActiveTemplate] = useState<CompetitionTemplate | null>(null)
   const activeTemplateRef = useRef(activeTemplate); activeTemplateRef.current = activeTemplate
   const activeCatalogRequest = useRef<AbortController | null>(null)
+  const dismissedRoomIdsRef = useRef<Set<string>>(new Set())
 
   function loadTemplates(quiet = false) {
     activeCatalogRequest.current?.abort()
@@ -72,7 +73,13 @@ export default function CompetitionCatalog({ gameId, currency = 'GEL', onClose, 
         setAvailable((currency === 'COINS' ? res.playerMode === 'coins' : res.playerMode === 'sandbox') && res.joiningAvailable === true && Array.isArray(res.rooms))
         const ownRoom = filteredRooms.find(room => room.viewerJoined && ['PENDING_ENTRANTS', 'LOCKED', 'ACTIVE'].includes(room.status))
         const ownTemplate = filteredTemplates.find(template => template.id === ownRoom?.templateId)
-        if (ownRoom && ownTemplate && !activeTemplateRef.current) { sessionStorage.setItem(`authority:${ownTemplate.id}`, ownRoom.id); setActiveTemplate(ownTemplate) }
+        let sessionDismissedId: string | null = null
+        try { sessionDismissedId = sessionStorage.getItem(DISMISSED_COMPETITION_KEY) } catch { /* ignore */ }
+        const isDismissed = Boolean(ownRoom && (dismissedRoomIdsRef.current.has(ownRoom.id) || sessionDismissedId === ownRoom.id))
+        if (ownRoom && ownTemplate && !activeTemplateRef.current && !isDismissed) {
+          sessionStorage.setItem(`authority:${ownTemplate.id}`, ownRoom.id)
+          setActiveTemplate(ownTemplate)
+        }
       }).catch(() => { if (activeCatalogRequest.current === controller) setError(controller.signal.aborted ? 'catalogTimeout' : 'catalogError') })
       .finally(() => { window.clearTimeout(timer); if (activeCatalogRequest.current === controller) { activeCatalogRequest.current = null; setLoading(false) } })
   }
@@ -82,9 +89,24 @@ export default function CompetitionCatalog({ gameId, currency = 'GEL', onClose, 
     return () => { window.clearInterval(poll); activeCatalogRequest.current?.abort(); activeCatalogRequest.current = null }
   }, [gameId, currency, user?.id])
 
-  useEffect(() => { activeTemplateRef.current = null; setActiveTemplate(null); setJoinError(null) }, [user?.id, currency, gameId])
+  useEffect(() => { activeTemplateRef.current = null; setActiveTemplate(null); setJoinError(null); dismissedRoomIdsRef.current.clear() }, [user?.id, currency, gameId])
 
-  function closePlay() { activeTemplateRef.current = null; setActiveTemplate(null); loadTemplates(true) }
+  function closePlay() {
+    const closingTemplate = activeTemplateRef.current
+    if (closingTemplate) {
+      let closingRoomId: string | null = null
+      try { closingRoomId = sessionStorage.getItem(`authority:${closingTemplate.id}`) } catch { /* ignore */ }
+      const matchingRoom = rooms.find(r => r.templateId === closingTemplate.id && r.viewerJoined)
+      const roomIdToDismiss = closingRoomId ?? matchingRoom?.id ?? null
+      if (roomIdToDismiss) {
+        dismissedRoomIdsRef.current.add(roomIdToDismiss)
+        try { sessionStorage.setItem(DISMISSED_COMPETITION_KEY, roomIdToDismiss) } catch { /* ignore */ }
+      }
+    }
+    activeTemplateRef.current = null
+    setActiveTemplate(null)
+    loadTemplates(true)
+  }
 
   function join(template: CompetitionTemplate, room?: CatalogRoom) {
     if (activeTemplateRef.current || authLoading) return
@@ -97,6 +119,8 @@ export default function CompetitionCatalog({ gameId, currency = 'GEL', onClose, 
       if (reason) { setJoinError({ templateId: template.id, reason: reason === 'insufficient' && template.currency === 'COINS' ? 'insufficientCoins' : reason }); if (reason === 'signIn') setAuth(true); return }
     }
     setJoinError(null)
+    if (room?.id) dismissedRoomIdsRef.current.delete(room.id)
+    try { sessionStorage.removeItem(DISMISSED_COMPETITION_KEY) } catch { /* ignore */ }
     if (room?.viewerJoined) sessionStorage.setItem(`authority:${template.id}`, room.id)
     else sessionStorage.removeItem(`authority:${template.id}`)
     activeTemplateRef.current = template
@@ -257,11 +281,18 @@ export default function CompetitionCatalog({ gameId, currency = 'GEL', onClose, 
 
                         {isActive && lobby && (
                           <div className="competition-card-waiting">
-                            <p role="status">
-                              {t(`competition.${lobby.status === 'waiting' && joinedInstance ? 'waitingPlayers' : lobby.status}`, {
-                                count: Math.max(0, view.capacity - view.joined),
-                              })}
-                            </p>
+                            {lobby.status === 'starting' ? (
+                              <p role="status" className="competition-card-launching">
+                                <span className="competition-spinner competition-spinner--sm" aria-hidden="true" />
+                                <span>{t('competition.startingMatch')}</span>
+                              </p>
+                            ) : (
+                              <p role="status">
+                                {t(`competition.${lobby.status === 'waiting' && joinedInstance ? 'waitingPlayers' : lobby.status}`, {
+                                  count: Math.max(0, view.capacity - view.joined),
+                                })}
+                              </p>
+                            )}
                             {lobby.canCancel && (
                               <button type="button" className="competition-secondary" onClick={lobby.cancel}>
                                 {t('competition.leaveCompetition')}
